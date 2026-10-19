@@ -1,0 +1,184 @@
+@import "tailwindcss";
+/* HeroUI v3 (formerly NextUI) — component styles + tokens (imported before our overrides) */
+@import "@heroui/styles";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* ------------------------------------------------------------------
+   Monochrome deck — strict black & white UI. Grayscale surfaces,
+   white-on-black (light: black-on-white) actions, silver focus rings.
+   COLOR IS RESERVED FOR RARITY LABELS ONLY (src/lib/rarity.ts).
+------------------------------------------------------------------- */
+:root {
+  --background: #f4f4f5;
+  --foreground: #0a0a0a;
+  --card: #ffffff;
+  --card-foreground: #0a0a0a;
+  --muted: #e8e8ea;
+  --muted-foreground: #61616a;
+  --border: #d9d9de;
+  --input: #ffffff;
+  --primary: #0a0a0a;
+  --primary-foreground: #fafafa;
+  --accent: #0a0a0a;
+  --accent-foreground: #fafafa;
+  --ring: #73737d;
+  --success: #52525b;
+  --destructive: #52525b;
+  --glow: rgba(10, 10, 10, 0.18);
+
+  /* --- HeroUI v3 semantic aliases → studio flat palette --- */
+  --surface: var(--card);
+  --surface-foreground: var(--card-foreground);
+  --overlay: var(--card);
+  --overlay-foreground: var(--card-foreground);
+  --default: var(--muted);
+  --default-foreground: var(--foreground);
+  --focus: var(--ring);
+  --separator: var(--border);
+  --scrollbar: var(--border);
+  --danger: var(--destructive);
+  --danger-foreground: var(--background);
+  --warning: var(--muted-foreground);
+  --warning-foreground: var(--background);
+  --field-background: var(--input);
+  --field-foreground: var(--foreground);
+  --field-placeholder: var(--muted-foreground);
+  --field-border: var(--border);
+  --segment: var(--muted);
+  --segment-foreground: var(--foreground);
+}
+
+.dark {
+  --background: #050505;
+  --foreground: #ececee;
+  --card: #0c0c0d;
+  --card-foreground: #ececee;
+  --muted: #171719;
+  --muted-foreground: #9c9ca4;
+  --border: #26262a;
+  --input: #0c0c0d;
+  --primary: #fafafa;
+  --primary-foreground: #0a0a0a;
+  --accent: #fafafa;
+  --accent-foreground: #0a0a0a;
+  --ring: #a1a1aa;
+  --success: #a1a1aa;
+  --destructive: #a1a1aa;
+  --glow: rgba(250, 250, 250, 0.22);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-ring: var(--ring);
+  --color-success: var(--success);
+  --color-destructive: var(--destructive);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+}
+
+/* Faint flat sci-fi grid pattern */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background-image:
+    linear-gradient(var(--border) 1px, transparent 1px),
+    linear-gradient(90deg, var(--border) 1px, transparent 1px);
+  background-size: 44px 44px;
+  opacity: 0.22;
+  mask-image: radial-gradient(75% 60% at 50% 40%, black, transparent 78%);
+}
+
+/* Slim scrollbars that follow the theme */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 9999px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* Hide scrollbars but keep scrolling (preview canvas area) */
+.hide-scrollbars {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.hide-scrollbars::-webkit-scrollbar {
+  display: none;
+}
+
+/* Flat monochrome primary button — solid white (dark) with a soft white halo */
+.btn-neon {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  box-shadow: 0 0 16px var(--glow);
+  transition: background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.btn-neon:hover:not(:disabled) {
+  background: var(--muted-foreground);
+  color: var(--background);
+  box-shadow: 0 0 22px var(--glow);
+}
+
+/* Glass panel for big modals and the login card */
+.glass-panel {
+  background: color-mix(in srgb, var(--card) 86%, transparent);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+/* Editor textarea for SVG code */
+.svg-code-editor {
+  tab-size: 2;
+  line-height: 1.5;
+}
+
+/* Subtle grid texture for the preview surface */
+.preview-surface {
+  background-image:
+    linear-gradient(var(--border) 1px, transparent 1px),
+    linear-gradient(90deg, var(--border) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+/* Login form error shake */
+@keyframes shake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-8px); }
+  40% { transform: translateX(8px); }
+  60% { transform: translateX(-5px); }
+  80% { transform: translateX(5px); }
+}
