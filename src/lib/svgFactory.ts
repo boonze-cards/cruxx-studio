@@ -114,7 +114,7 @@ export const THEME_VARIABLES: TemplateVariable[] = [
 
 /** Fixed-card token keys (never resolved through the custom variable layer). */
 const BUILTIN_KEYS = new Set([
-  "CHARACTER_ID", "NAME", "CATEGORY", "RARITY", "RARITY_CODE",
+  "CHARACTER_ID", "NAME", "NAME_FIRST", "NAME_LAST", "CATEGORY", "RARITY", "RARITY_CODE",
   "VARIANT_NAME", "VARIANT_KEY", "CARD_CODE", "EDITION",
   "IMAGE_URL", "FRAME_VARIANT",
 ]);
@@ -192,6 +192,8 @@ const NO_ARTWORK =
 export const TOKENS: readonly string[] = [
   "[[$CHARACTER_ID]]",
   "[[$NAME]]",
+  "[[$NAME_FIRST]]",
+  "[[$NAME_LAST]]",
   "[[$CATEGORY]]",
   "[[$RARITY]]",
   "[[$RARITY_CODE]]",
@@ -368,6 +370,9 @@ export class SvgFactory {
     const tokens: Record<string, string> = {
       CHARACTER_ID: this.escapeXml(card.character_id),
       NAME: this.escapeXml(card.name),
+      /* Display-name tokens are caps by contract — they exist for poster-style art */
+      NAME_FIRST: this.escapeXml((card.name.trim().split(/\s+/)[0] ?? "").toUpperCase()),
+      NAME_LAST: this.escapeXml(card.name.trim().split(/\s+/).slice(1).join(" ").toUpperCase()),
       CATEGORY: this.escapeXml(card.category),
       RARITY: card.rarity,
       RARITY_CODE: card.rarity_code,

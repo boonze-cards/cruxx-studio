@@ -1,5 +1,6 @@
 import type { CharacterRecord, VariantRecord } from "@/lib/svgFactory";
 import { CANONICAL_SVG, THEME_VARIABLES, deriveCardCode } from "@/lib/svgFactory";
+import { SHOWCASE_SVG, SHOWCASE_VARIABLES } from "@/lib/showcaseSvg";
 
 /**
  * First-boot roster: real-world stars + variant drops.
@@ -244,3 +245,18 @@ export const SEED_TEMPLATE = {
 
 /** Legacy template (stat boxes on card) — dropped by migration. */
 export const RETIRED_TEMPLATE_IDS = ["frame_mythic_v1"];
+
+/** Poster-style collage frame: double photo slot, distressed caps, torn paint. */
+export const SEED_TEMPLATE_SHOWCASE = {
+  template_id: "frame_showcase_v1",
+  name: "Crimson Showcase Montage",
+  description:
+    "Poster-grade collage card: aged paper sheet with burnt edges, torn crimson paint bands, a ragged duotone close-up ([[$PORTRAIT_URL]], optional — leave empty for a paint-only montage) dumping into the paint, a torn-feathered subject print ([[$IMAGE_URL]]) with clipped-print borders, a giant distressed two-line name (NAME_FIRST / NAME_LAST, caps by contract) and a chamfered ink plaque: AREA / VARIANT / EDITION / CARDCODE. Re-theme per universe via ACCENT, ACCENT_DEEP, PAPER and INK — crimson sheet by default, gold for boxters, ice-blue for hockey, you get it.",
+  target_rarity: "ALL",
+  viewbox: "0 0 750 1050",
+  variables: SHOWCASE_VARIABLES,
+  svg_content: SHOWCASE_SVG,
+};
+
+/** Every template ensured on boot. */
+export const SEED_TEMPLATES = [SEED_TEMPLATE, SEED_TEMPLATE_SHOWCASE];

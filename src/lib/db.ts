@@ -1,6 +1,6 @@
 import { createClient, type InValue } from "@libsql/client";
 import fs from "node:fs";
-import { SEED_CHARACTERS, SEED_TEMPLATE, RETIRED_TEMPLATE_IDS } from "@/lib/seedData";
+import { SEED_CHARACTERS, SEED_TEMPLATES, RETIRED_TEMPLATE_IDS } from "@/lib/seedData";
 import { deriveCardCode } from "@/lib/svgFactory";
 
 const dbUrl = process.env.TURSO_DATABASE_URL ?? "file:./data/studio.db";
@@ -282,27 +282,29 @@ async function initialize(): Promise<void> {
   }
 
   // ---- Canonical template always present & refreshed ----
-  await db.execute({
-    sql: `INSERT INTO templates (
-            template_id, name, description, target_rarity, viewbox, variables, svg_content
-          ) VALUES (?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT(template_id) DO UPDATE SET
-            name = excluded.name,
-            description = excluded.description,
-            target_rarity = excluded.target_rarity,
-            viewbox = excluded.viewbox,
-            variables = excluded.variables,
-            svg_content = excluded.svg_content`,
-    args: [
-      SEED_TEMPLATE.template_id,
-      SEED_TEMPLATE.name,
-      SEED_TEMPLATE.description,
-      SEED_TEMPLATE.target_rarity,
-      SEED_TEMPLATE.viewbox,
-      JSON.stringify(SEED_TEMPLATE.variables),
-      SEED_TEMPLATE.svg_content,
-    ],
-  });
+  for (const tpl of SEED_TEMPLATES) {
+    await db.execute({
+      sql: `INSERT INTO templates (
+              template_id, name, description, target_rarity, viewbox, variables, svg_content
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(template_id) DO UPDATE SET
+              name = excluded.name,
+              description = excluded.description,
+              target_rarity = excluded.target_rarity,
+              viewbox = excluded.viewbox,
+              variables = excluded.variables,
+              svg_content = excluded.svg_content`,
+      args: [
+        tpl.template_id,
+        tpl.name,
+        tpl.description,
+        tpl.target_rarity,
+        tpl.viewbox,
+        JSON.stringify(tpl.variables),
+        tpl.svg_content,
+      ],
+    });
+  }
 
   // ---- Fresh-DB seed (characters + variants) ----
   const charCountResult = await db.execute(
