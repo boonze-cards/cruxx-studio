@@ -40,6 +40,8 @@ export async function loadCharacters(): Promise<CharacterRecord[]> {
       defense: Number(row.defense ?? 0),
       health: Number(row.health ?? 0),
       image_url: String(row.image_url ?? ""),
+      fg_image: (row.fg_image as string | null) ?? null,
+      bg_image: (row.bg_image as string | null) ?? null,
       frame_variant: String(row.frame_variant ?? ""),
       wishlist_count: Number(row.wishlist_count ?? 0),
       variants: (byCharacter.get(characterId) ?? []).sort((a, b) => {

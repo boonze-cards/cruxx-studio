@@ -15,7 +15,6 @@ import {
   VARIABLE_KEY_RE,
   SvgFactory,
   TOKENS,
-  CANONICAL_SVG,
   mergeVariableValues,
   resolveCard,
   type CardTarget,
@@ -23,6 +22,7 @@ import {
   type TemplateRecord,
   type TemplateVariable,
 } from "@/lib/svgFactory";
+import { SHOWCASE_SVG, SHOWCASE_VARIABLES } from "@/lib/showcaseSvg";
 import { downloadCompiledCard } from "@/lib/exportCards";
 import { previewDocument, readSvgHeight } from "@/lib/preview";
 import { ExportDialog } from "@/components/export-dialog";
@@ -48,8 +48,8 @@ const emptyDraft: Draft = {
   description: "",
   target_rarity: "ALL",
   viewbox: "0 0 750 1050",
-  variables: THEME_VARIABLES,
-  svg_content: CANONICAL_SVG,
+  variables: SHOWCASE_VARIABLES,
+  svg_content: SHOWCASE_SVG,
 };
 
 /** Ready-made palettes for the theme color variables (name → defaults). */
@@ -151,7 +151,7 @@ export function SvgStudio() {
     () =>
       previewTarget
         ? SvgFactory.compile(
-            draft.svg_content || CANONICAL_SVG,
+            draft.svg_content || SHOWCASE_SVG,
             previewTarget.character,
             previewTarget.variant,
             printRarity,
@@ -186,8 +186,8 @@ export function SvgStudio() {
       description: "",
       target_rarity: "ALL",
       viewbox: "0 0 750 1050",
-      variables: THEME_VARIABLES,
-      svg_content: CANONICAL_SVG,
+      variables: SHOWCASE_VARIABLES,
+      svg_content: SHOWCASE_SVG,
     });
   }
 

@@ -1,5 +1,7 @@
 import { createClient, type InValue } from "@libsql/client";
 import fs from "node:fs";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import { SEED_CHARACTERS, SEED_TEMPLATES, RETIRED_TEMPLATE_IDS } from "@/lib/seedData";
 import { deriveCardCode } from "@/lib/svgFactory";
 
@@ -28,6 +30,8 @@ CREATE TABLE IF NOT EXISTS characters (
   defense INTEGER NOT NULL DEFAULT (0),
   health INTEGER NOT NULL DEFAULT (0),
   image_url TEXT,
+  fg_image TEXT,
+  bg_image TEXT,
   frame_variant TEXT,
   artwork_variant TEXT,
   wishlist_count INTEGER NOT NULL DEFAULT (0),
@@ -56,15 +60,30 @@ CREATE TABLE IF NOT EXISTS categories (
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
-CREATE TABLE IF NOT EXISTS login_requests (
-  token TEXT PRIMARY KEY NOT NULL,
-  status TEXT NOT NULL DEFAULT ('pending'),
-  code TEXT NOT NULL,
+CREATE TABLE IF NOT EXISTS media (
+  media_id TEXT PRIMARY KEY NOT NULL,
+  label TEXT NOT NULL DEFAULT '',
+  mime TEXT NOT NULL,
+  bytes BLOB NOT NULL,
+  width INTEGER,
+  height INTEGER,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+CREATE TABLE IF NOT EXISTS api_tokens (
+  token_id TEXT PRIMARY KEY NOT NULL,
+  name TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  token_prefix TEXT NOT NULL,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-  expires_at INTEGER NOT NULL,
-  ip TEXT,
-  ua TEXT,
-  message_id TEXT
+  last_used_at TEXT,
+  revoked_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS app_settings (
+  key TEXT PRIMARY KEY NOT NULL,
+  value TEXT NOT NULL,
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
 CREATE TABLE IF NOT EXISTS templates (
@@ -83,9 +102,9 @@ CREATE TABLE IF NOT EXISTS templates (
 /** Upsert shape shared by the seed path and the API. */
 export const CHARACTER_UPSERT_SQL = `INSERT INTO characters (
         character_id, name, category, tags,
-        attack, defense, health, image_url,
+        attack, defense, health, image_url, fg_image, bg_image,
         frame_variant, artwork_variant, wishlist_count
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(character_id) DO UPDATE SET
         name = excluded.name,
         category = excluded.category,
@@ -94,6 +113,8 @@ export const CHARACTER_UPSERT_SQL = `INSERT INTO characters (
         defense = excluded.defense,
         health = excluded.health,
         image_url = excluded.image_url,
+        fg_image = excluded.fg_image,
+        bg_image = excluded.bg_image,
         frame_variant = excluded.frame_variant,
         artwork_variant = excluded.artwork_variant,
         wishlist_count = excluded.wishlist_count`;
@@ -107,6 +128,8 @@ export function characterUpsertArgs(character: {
   defense: number;
   health: number;
   image_url: string;
+  fg_image?: string | null;
+  bg_image?: string | null;
   frame_variant: string;
   artwork_variant?: string;
   wishlist_count: number;
@@ -120,6 +143,8 @@ export function characterUpsertArgs(character: {
     character.defense,
     character.health,
     character.image_url,
+    character.fg_image ?? null,
+    character.bg_image ?? null,
     character.frame_variant,
     character.artwork_variant ?? "",
     character.wishlist_count,
@@ -226,6 +251,22 @@ async function initialize(): Promise<void> {
     }
   }
 
+  // ---- Migration: showcase fg/bg artwork columns ----
+  {
+    const cols = await db.execute("PRAGMA table_info(characters)");
+    if (cols.rows.length > 0) {
+      if (!cols.rows.some((c) => String(c.name) === "fg_image")) {
+        await db.execute("ALTER TABLE characters ADD COLUMN fg_image TEXT");
+      }
+      if (!cols.rows.some((c) => String(c.name) === "bg_image")) {
+        await db.execute("ALTER TABLE characters ADD COLUMN bg_image TEXT");
+      }
+    }
+  }
+
+  // ---- Migration: drop the retired Discord-gate table ----
+  await db.execute("DROP TABLE IF EXISTS login_requests");
+
   // ---- Category registry: seed defaults + absorb any orphan categories ----
   await db.batch(
     CATEGORY_SEED.map((c) => ({
@@ -270,11 +311,15 @@ async function initialize(): Promise<void> {
       );
     }
 
-    // Retire the old stat-box frames and repoint characters at the canonical card
+    // Retire retired frames (stat-box + unibody) and clear stale overrides
     const retiredList = RETIRED_TEMPLATE_IDS.map((id) => `'${id}'`).join(",");
     await db.execute(
-      `UPDATE characters SET frame_variant = 'frame_unibody_v1'
-        WHERE frame_variant IN (${retiredList}) OR frame_variant IS NULL OR frame_variant = ''`
+      `UPDATE characters SET frame_variant = ''
+        WHERE frame_variant IN (${retiredList})`
+    );
+    await db.execute(
+      `UPDATE character_variants SET frame_variant = ''
+        WHERE frame_variant IN (${retiredList})`
     );
     await db.execute(
       `DELETE FROM templates WHERE template_id IN (${retiredList})`
@@ -325,6 +370,8 @@ async function initialize(): Promise<void> {
           defense: c.defense,
           health: c.health,
           image_url: c.image_url,
+          fg_image: c.fg_image ?? null,
+          bg_image: c.bg_image ?? null,
           frame_variant: c.frame_variant,
           wishlist_count: c.wishlist_count,
         }),
@@ -338,6 +385,45 @@ async function initialize(): Promise<void> {
       ),
       "write"
     );
+
+    // ---- Sample artwork rows (fg/bg stand-ins from /seed-media) ----
+    // Real cutouts get attached through the studio UI later; these keep the
+    // fresh-boot roster rendering meaningful.
+    const mediaCount = Number(
+      (await db.execute("SELECT COUNT(*) AS n FROM media")).rows[0]?.n ?? 0
+    );
+    if (mediaCount === 0) {
+      const seedMedia: Array<[string, string, string]> = [
+        ["smp_mbappe_fg", "image/png", "seed-media/mbappe_fg.png"],
+        ["smp_mbappe_bg", "image/jpeg", "seed-media/mbappe_bg.jpg"],
+        ["smp_ab_fg", "image/png", "seed-media/ab_fg.png"],
+        ["smp_ab_bg", "image/jpeg", "seed-media/ab_bg.jpg"],
+        ["smp_gal_fg", "image/png", "seed-media/gal_fg.png"],
+        ["smp_gal_bg", "image/jpeg", "seed-media/gal_bg.jpg"],
+      ];
+      for (const [mediaId, mime, rel] of seedMedia) {
+        try {
+          const bytes = await readFile(path.join(process.cwd(), rel));
+          const { width, height } = await (async () => {
+            try {
+              const { default: sharp } = await import("sharp");
+              const meta = await sharp(bytes).metadata();
+              return { width: meta.width ?? 0, height: meta.height ?? 0 };
+            } catch {
+              return { width: 0, height: 0 };
+            }
+          })();
+          await db.execute({
+            sql: `INSERT INTO media (media_id, label, mime, bytes, width, height)
+                  VALUES (?, ?, ?, ?, ?, ?)
+                  ON CONFLICT(media_id) DO NOTHING`,
+            args: [mediaId, rel.split("/").pop()?.replace(/\.[^.]+$/, "") ?? mediaId, mime, bytes, width, height],
+          });
+        } catch {
+          /* sample asset missing → seeds still boot, cards fall back to paint */
+        }
+      }
+    }
   }
 }
 

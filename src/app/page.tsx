@@ -7,6 +7,7 @@ import { CharacterStudio } from "@/components/character-studio";
 import { DataWorkbench } from "@/components/data-workbench";
 import { SvgStudio } from "@/components/svg-studio";
 import { CardGallery } from "@/components/card-gallery";
+import { ApiConsole } from "@/components/api-console";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { ToastProvider } from "@/components/toast";
 
@@ -20,7 +21,7 @@ import { ToastProvider } from "@/components/toast";
  */
 
 type Mode = "dataset" | "studio";
-type PanelId = "people" | "hub" | "frames" | "gallery";
+type PanelId = "people" | "hub" | "frames" | "gallery" | "api";
 
 interface PanelMeta {
   label: string;
@@ -55,6 +56,20 @@ const PANELS: Record<PanelId, PanelMeta> = {
         <ellipse cx="12" cy="5" rx="9" ry="3" />
         <path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3" />
         <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5" />
+      </>
+    ),
+    modes: ["dataset"],
+  },
+  api: {
+    label: "API Console",
+    hint: "Tokens · origin allow-list",
+    title: "API Console",
+    subtitle: "Public creation API — bearer tokens and the strict origin allow-list.",
+    icon: (
+      <>
+        <rect x="3" y="11" width="18" height="10" rx="2" />
+        <circle cx="12" cy="5" r="2" />
+        <path d="M12 7v4M7 16h10" />
       </>
     ),
     modes: ["dataset"],
@@ -359,6 +374,7 @@ export default function StudioPage() {
               <DataWorkbench variant="page" onImported={() => void loadCounts()} />
             )}
             {panel === "gallery" && <CardGallery />}
+            {panel === "api" && <ApiConsole />}
             {panel === "frames" && <SvgStudio />}
           </div>
         </main>

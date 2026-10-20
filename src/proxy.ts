@@ -6,9 +6,16 @@ import { SESSION_COOKIE, verifySessionToken } from "@/lib/auth";
  * Auth gate for the whole app:
  *  - unauthenticated API requests get a JSON 401
  *  - unauthenticated page requests are redirected to /login
+ *  - exemptions: auth routes, media reads (public asset URLs used by cards)
+ *    and the guarded public card-render API (token+origin enforced downstream)
  */
+const PUBLIC_PREFIXES = ["/api/auth", "/api/media", "/api/create"];
+
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
+  if (PUBLIC_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`))) {
+    return NextResponse.next();
+  }
   const user = await verifySessionToken(
     request.cookies.get(SESSION_COOKIE)?.value
   );

@@ -26,6 +26,8 @@ const character: CharacterRecord = {
   defense: 84,
   health: 90,
   image_url: `file://${bodyPath}`,
+  fg_image: null,
+  bg_image: null,
   frame_variant: templateId,
   wishlist_count: 100,
   variants: [],

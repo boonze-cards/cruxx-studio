@@ -60,6 +60,8 @@ export async function POST(request: Request) {
       defense: Math.max(0, Math.round(Number(body?.defense) || 0)),
       health: Math.max(0, Math.round(Number(body?.health) || 0)),
       image_url: String(body?.image_url ?? "").trim(),
+      fg_image: String(body?.fg_image ?? "").trim() || null,
+      bg_image: String(body?.bg_image ?? "").trim() || null,
       frame_variant: String(body?.frame_variant ?? "").trim(),
       artwork_variant: "",
       wishlist_count: Math.max(

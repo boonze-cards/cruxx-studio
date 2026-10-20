@@ -13,6 +13,8 @@ const COLUMNS = [
   "tags",
   "frame_variant",
   "image_url", // character default artwork (base fallback)
+  "fg_image", // showcase subject cutout
+  "bg_image", // showcase close-up portrait
   "variant_key",
   "variant_name",
   "variant_image_url",
@@ -47,6 +49,8 @@ export function serializeCsv(characters: CharacterRecord[]): string {
           tags,
           character.frame_variant,
           character.image_url,
+          character.fg_image ?? "",
+          character.bg_image ?? "",
           variant.variant_key,
           variant.variant_name,
           variant.image_url ?? "",
@@ -170,7 +174,9 @@ export function parseCsv(text: string): CsvImport {
           defense: 0,
           health: 0,
           image_url: get(row, "image_url").trim(),
-          frame_variant: get(row, "frame_variant").trim() || "frame_unibody_v1",
+          fg_image: get(row, "fg_image").trim() || null,
+          bg_image: get(row, "bg_image").trim() || null,
+          frame_variant: get(row, "frame_variant").trim(),
           wishlist_count: 0,
           variants: [],
         };

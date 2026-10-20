@@ -35,6 +35,8 @@ const character = {
   health: 3,
   wishlist_count: 9,
   image_url: "https://example.com/a.jpg",
+  fg_image: null,
+  bg_image: null,
   frame_variant: "frame_unibody_v1",
   variants: [],
 };

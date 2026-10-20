@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Button,
   Input,
@@ -29,6 +29,8 @@ interface Draft {
   category: string;
   tagsText: string;
   image_url: string;
+  fg_image: string;
+  bg_image: string;
   frame_variant: string;
   attack: string;
   defense: string;
@@ -43,10 +45,9 @@ function toDraft(record: CharacterRecord | null): Draft {
     category: record?.category ?? "",
     tagsText: record?.tags ? parseTagsSafe(record.tags) : "",
     image_url: record?.image_url ?? "",
-    frame_variant:
-      record?.frame_variant && record.frame_variant !== ""
-        ? record.frame_variant
-        : "frame_unibody_v1",
+    fg_image: record?.fg_image ?? "",
+    bg_image: record?.bg_image ?? "",
+    frame_variant: record?.frame_variant ?? "",
     attack: String(record?.attack ?? 0),
     defense: String(record?.defense ?? 0),
     health: String(record?.health ?? 0),
@@ -61,6 +62,74 @@ function parseTagsSafe(tags: string): string {
   } catch {
     return tags;
   }
+}
+
+/** FG/BG image slot: URL input + upload-to-db button (POST /api/media). */
+function ImageSlotField({
+  label,
+  hint,
+  value,
+  onValue,
+}: {
+  label: string;
+  hint: string;
+  value: string;
+  onValue: (v: string) => void;
+}) {
+  const { toast } = useToast();
+  const [busy, setBusy] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  async function upload(file: File) {
+    setBusy(true);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      const res = await fetch("/api/media", { method: "POST", body: fd });
+      const data = (await res.json().catch(() => ({}))) as { url?: string; error?: string };
+      if (!res.ok || !data.url) throw new Error(data.error ?? `HTTP ${res.status}`);
+      onValue(data.url);
+      toast({ title: "Image stored", description: data.url, variant: "success" });
+    } catch (error) {
+      toast({ title: "Upload failed", description: String(error), variant: "error" });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const inputClass = "w-full rounded-lg text-sm";
+
+  return (
+    <Field label={label} hint={hint}>
+      <div className="flex gap-2">
+        <Input
+          className={inputClass}
+          value={value}
+          onChange={(e) => onValue(e.target.value)}
+          placeholder="/api/media/… or https://…"
+        />
+        <input
+          ref={fileRef}
+          type="file"
+          accept="image/png,image/jpeg,image/webp"
+          className="hidden"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f) void upload(f);
+            e.target.value = "";
+          }}
+        />
+        <Button
+          size="sm"
+          variant="outline"
+          isDisabled={busy}
+          onPress={() => fileRef.current?.click()}
+        >
+          {busy ? "…" : "Upload"}
+        </Button>
+      </div>
+    </Field>
+  );
 }
 
 export function CharacterModal({ initial, onClose, onSaved }: Props) {
@@ -121,6 +190,8 @@ export function CharacterModal({ initial, onClose, onSaved }: Props) {
       defense: Number(draft.defense) || 0,
       health: Number(draft.health) || 0,
       image_url: draft.image_url.trim(),
+      fg_image: draft.fg_image.trim() || null,
+      bg_image: draft.bg_image.trim() || null,
       frame_variant: draft.frame_variant.trim(),
       wishlist_count: Number(draft.wishlist_count) || 0,
       initialize_base_variant: !initial, // create the protected base variant on new
@@ -228,12 +299,24 @@ export function CharacterModal({ initial, onClose, onSaved }: Props) {
                       placeholder="https://…"
                     />
                   </Field>
+                  <ImageSlotField
+                    label="FG — subject cutout"
+                    hint="Transparent PNG bottom-anchored on the plaque"
+                    value={draft.fg_image}
+                    onValue={(v) => update("fg_image", v)}
+                  />
+                  <ImageSlotField
+                    label="BG — close-up portrait"
+                    hint="Face/scene duotoned into the paint · empty = paint-only"
+                    value={draft.bg_image}
+                    onValue={(v) => update("bg_image", v)}
+                  />
                   <Field label="Default Frame" hint="template_id — variants may override">
                     <Input
                       className={`${inputClass} font-mono text-xs`}
                       value={draft.frame_variant}
                       onChange={(e) => update("frame_variant", e.target.value)}
-                      placeholder="frame_unibody_v1"
+                      placeholder="(empty → primary showcase frame)"
                     />
                   </Field>
                   <Field label="Wishlist Count" hint="Bot-side popularity metric">
