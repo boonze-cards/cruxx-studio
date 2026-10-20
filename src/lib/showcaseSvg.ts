@@ -178,22 +178,22 @@ export const SHOWCASE_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 
       <ellipse cx="660" cy="40" rx="84" ry="22" opacity="0.36"/>
     </g>
 
-    <!-- ══ 4. Distressed two-line caps name (over bg, under fg) ══ -->
+    <!-- ══ 5. FG cutout — stands on the plaque ══ -->
+    <ellipse cx="360" cy="846" rx="268" ry="26" fill="#1c0f08" filter="url(#sh-soft14)" opacity="0.32"/>
+    <g filter="url(#sh-erode)">
+      <image x="64" y="170" width="626" height="680" preserveAspectRatio="xMidYMax meet" href="[[$FG_URL]]" filter="url(#sh-warm)"/>
+    </g>
+
+    <!-- ══ 4. Distressed two-line caps name — drawn ABOVE fg so the head never swallows it ══ -->
     <g font-family="'Arial Black','Archivo Black',Impact,'Helvetica Neue',sans-serif" font-weight="900">
       <g opacity="0.5" fill="#2b1012" filter="url(#sh-soft4)">
         <text x="34" y="158" font-size="142" letter-spacing="2" data-fit="440" textLength="440" lengthAdjust="spacingAndGlyphs">[[$NAME_FIRST]]</text>
         <text x="34" y="282" font-size="142" letter-spacing="1" data-fit="540" textLength="540" lengthAdjust="spacingAndGlyphs">[[$NAME_LAST]]</text>
       </g>
-      <g filter="url(#sh-grunge)" fill="[[$PAPER]]" fill-opacity="0.93">
+      <g filter="url(#sh-grunge)" fill="[[$PAPER]]" fill-opacity="0.95">
         <text x="32" y="152" font-size="142" letter-spacing="2" data-fit="440" textLength="440" lengthAdjust="spacingAndGlyphs">[[$NAME_FIRST]]</text>
         <text x="32" y="276" font-size="142" letter-spacing="1" data-fit="540" textLength="540" lengthAdjust="spacingAndGlyphs">[[$NAME_LAST]]</text>
       </g>
-    </g>
-
-    <!-- ══ 5. FG cutout — stands on the plaque ══ -->
-    <ellipse cx="360" cy="846" rx="268" ry="26" fill="#1c0f08" filter="url(#sh-soft14)" opacity="0.32"/>
-    <g filter="url(#sh-erode)">
-      <image x="64" y="170" width="626" height="680" preserveAspectRatio="xMidYMax meet" href="[[$FG_URL]]" filter="url(#sh-warm)"/>
     </g>
 
     <!-- ══ 6. Print wear ══ -->

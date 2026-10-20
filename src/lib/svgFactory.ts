@@ -275,6 +275,15 @@ const CATEGORY_ICONS: Array<[RegExp, string]> = [
     `<circle cx="12" cy="12" r="9.2" fill="none" stroke="currentColor" stroke-width="1.8"/>
      <path d="M 2.8,12 H 21.2 M 12,2.8 V 21.2 M 5.2,5.6 C 9,8.8 9,15.2 5.2,18.4 M 18.8,5.6 C 15,8.8 15,15.2 18.8,18.4" fill="none" stroke="currentColor" stroke-width="1.6"/>`,
   ],
+  [
+    /rac|f1|formula|motor|nascar|imsa|indy|motogp|grand prix|grandprix/i,
+    `<path d="M 4.4,21 V 3.4 H 19.6 L 16.6,7.6 19.6,11.8 H 4.4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/>
+     <rect x="8.2" y="4.8" width="2.6" height="2.4" fill="currentColor" opacity="0.9"/>
+     <rect x="13" y="5.6" width="2.6" height="2.4" fill="currentColor" opacity="0.65"/>
+     <rect x="6.6" y="8" width="2.6" height="2.4" fill="currentColor" opacity="0.65"/>
+     <rect x="10.8" y="8.6" width="2.6" height="2.4" fill="currentColor" opacity="0.9"/>
+     <rect x="15.4" y="9.6" width="2.6" height="2.4" fill="currentColor" opacity="0.9"/>`,
+  ],
 ];
 
 /** Reserve fallback icon: stamped star mark. */

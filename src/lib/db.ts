@@ -400,6 +400,10 @@ async function initialize(): Promise<void> {
         ["smp_ab_bg", "image/jpeg", "seed-media/ab_bg.jpg"],
         ["smp_gal_fg", "image/png", "seed-media/gal_fg.png"],
         ["smp_gal_bg", "image/jpeg", "seed-media/gal_bg.jpg"],
+        ["smp_max_fg", "image/png", "seed-media/max_fg.png"],
+        ["smp_max_bg", "image/jpeg", "seed-media/max_bg.jpg"],
+        ["smp_dua_fg", "image/png", "seed-media/dua_fg.png"],
+        ["smp_dua_bg", "image/jpeg", "seed-media/dua_bg.jpg"],
       ];
       for (const [mediaId, mime, rel] of seedMedia) {
         try {
