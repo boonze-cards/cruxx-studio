@@ -1,13 +1,11 @@
 import { createHash, randomBytes } from "node:crypto";
-import { db, ensureDb } from "@/lib/db";
+import { sql, ensureDb } from "@/lib/db";
 
 /**
  * Public creation API guard — strictly token + origin.
- *
- * Tokens are minted in the admin portal (/api console), stored as SHA-256
- * hashes, and presented as `Authorization: Bearer cx_…`. Browser callers are
- * additionally constrained by the origin allow-list configured in the portal;
- * server-to-server calls (no Origin header) satisfy the token check alone.
+ * Tokens minted in the portal, stored as SHA-256 hashes, presented as
+ * `Authorization: Bearer cx_…`. Browser callers are additionally constrained
+ * by the origin allow-list; server-to-server callers pass on token alone.
  */
 
 export interface ApiTokenRecord {
@@ -25,7 +23,6 @@ function hashToken(raw: string): string {
   return createHash("sha256").update(raw).digest("hex");
 }
 
-/** Mint a token; the raw secret is returned exactly once. */
 export async function issueToken(name: string): Promise<{
   record: ApiTokenRecord;
   token: string;
@@ -35,11 +32,9 @@ export async function issueToken(name: string): Promise<{
   const token = `cx_${secret}`;
   const tokenId = `t_${randomBytes(8).toString("hex")}`;
   const prefix = token.slice(0, 11);
-  await db.execute({
-    sql: `INSERT INTO api_tokens (token_id, name, token_hash, token_prefix)
-          VALUES (?, ?, ?, ?)`,
-    args: [tokenId, name.slice(0, 80) || "bot", hashToken(token), prefix],
-  });
+  await sql`
+    INSERT INTO api_tokens (token_id, name, token_hash, token_prefix)
+    VALUES (${tokenId}, ${name.slice(0, 80) || "bot"}, ${hashToken(token)}, ${prefix})`;
   return {
     token,
     record: {
@@ -55,44 +50,36 @@ export async function issueToken(name: string): Promise<{
 
 export async function revokeToken(tokenId: string): Promise<boolean> {
   await ensureDb();
-  const result = await db.execute({
-    sql: `UPDATE api_tokens SET revoked_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-           WHERE token_id = ? AND revoked_at IS NULL`,
-    args: [tokenId],
-  });
-  return result.rowsAffected > 0;
+  const rows = await sql`
+    UPDATE api_tokens SET revoked_at = now()
+    WHERE token_id = ${tokenId} AND revoked_at IS NULL
+    RETURNING token_id`;
+  return rows.length > 0;
 }
 
 export async function listTokens(): Promise<ApiTokenRecord[]> {
   await ensureDb();
-  const { rows } = await db.execute(
-    `SELECT token_id, name, token_prefix, created_at, last_used_at, revoked_at
-       FROM api_tokens ORDER BY created_at DESC`
-  );
+  const rows = await sql`
+    SELECT token_id, name, token_prefix,
+           created_at, last_used_at, revoked_at
+    FROM api_tokens ORDER BY created_at DESC`;
   return rows.map((r) => ({
-    token_id: String(r.token_id),
-    name: String(r.name),
-    token_prefix: String(r.token_prefix),
-    created_at: String(r.created_at ?? ""),
-    last_used_at: r.last_used_at ? String(r.last_used_at) : null,
-    revoked_at: r.revoked_at ? String(r.revoked_at) : null,
+    token_id: r.token_id,
+    name: r.name,
+    token_prefix: r.token_prefix,
+    created_at: r.created_at.toISOString(),
+    last_used_at: r.last_used_at ? r.last_used_at.toISOString() : null,
+    revoked_at: r.revoked_at ? r.revoked_at.toISOString() : null,
   }));
 }
 
-/** Origin allow-list stored in app_settings (portal-editable). */
 export async function getAllowedOrigins(): Promise<string[]> {
   await ensureDb();
-  const { rows } = await db.execute({
-    sql: "SELECT value FROM app_settings WHERE key = ?",
-    args: [SETTINGS_ORIGINS_KEY],
-  });
+  const rows = await sql`
+    SELECT value FROM settings WHERE key = ${SETTINGS_ORIGINS_KEY}`;
   if (rows.length === 0) return [];
-  try {
-    const parsed = JSON.parse(String(rows[0].value));
-    return Array.isArray(parsed) ? parsed.map(String) : [];
-  } catch {
-    return [];
-  }
+  const parsed = rows[0].value as unknown;
+  return Array.isArray(parsed) ? parsed.map(String) : [];
 }
 
 export async function setAllowedOrigins(origins: string[]): Promise<void> {
@@ -104,13 +91,11 @@ export async function setAllowedOrigins(origins: string[]): Promise<void> {
         .filter((o) => /^https?:\/\/.+$/.test(o) || o === "null")
     ),
   ];
-  await db.execute({
-    sql: `INSERT INTO app_settings (key, value) VALUES (?, ?)
-          ON CONFLICT(key) DO UPDATE SET
-            value = excluded.value,
-            updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`,
-    args: [SETTINGS_ORIGINS_KEY, JSON.stringify(clean)],
-  });
+  const value = JSON.stringify(clean);
+  await sql`
+    INSERT INTO settings (key, value) VALUES (${SETTINGS_ORIGINS_KEY}, ${value}::jsonb)
+    ON CONFLICT (key) DO UPDATE SET
+      value = excluded.value, updated_at = now()`;
 }
 
 export interface AuthResult {
@@ -119,12 +104,6 @@ export interface AuthResult {
   error?: string;
 }
 
-/**
- * Request gate for /api/create/* endpoints:
- *   1. Authorization: Bearer <cx_…>  → 401 on missing/unknown/revoked
- *   2. Origin allow-list             → 403 when a browser origin isn't allowed
- * No-Origin callers (curl, server-to-server bots) skip check 2.
- */
 export async function authorizeApiRequest(request: Request): Promise<AuthResult> {
   const header = request.headers.get("authorization") ?? "";
   const raw = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
@@ -133,18 +112,19 @@ export async function authorizeApiRequest(request: Request): Promise<AuthResult>
   }
 
   await ensureDb();
-  const { rows } = await db.execute({
-    sql: "SELECT token_id FROM api_tokens WHERE token_hash = ? AND revoked_at IS NULL",
-    args: [hashToken(raw)],
-  });
+  const rows = await sql`
+    SELECT token_id FROM api_tokens
+    WHERE token_hash = ${hashToken(raw)} AND revoked_at IS NULL`;
   if (rows.length === 0) {
     return { ok: false, status: 401, error: "Invalid or revoked token" };
   }
 
   const origins = await getAllowedOrigins();
   const originHeader = request.headers.get("origin");
-  // Requests carrying an Origin (browsers) must match the allow-list.
-  if (originHeader && !origins.includes(originHeader.replace(/\/+$/, "").toLowerCase())) {
+  if (
+    originHeader &&
+    !origins.includes(originHeader.replace(/\/+$/, "").toLowerCase())
+  ) {
     return {
       ok: false,
       status: 403,
@@ -152,14 +132,9 @@ export async function authorizeApiRequest(request: Request): Promise<AuthResult>
     };
   }
 
-  // Best-effort usage stamp — never blocks the request.
-  void db
-    .execute({
-      sql: `UPDATE api_tokens SET last_used_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-             WHERE token_id = ?`,
-      args: [String(rows[0].token_id)],
-    })
-    .catch(() => undefined);
+  void sql`
+    UPDATE api_tokens SET last_used_at = now()
+    WHERE token_id = ${rows[0].token_id}`.catch(() => undefined);
 
   return { ok: true, status: 200 };
 }

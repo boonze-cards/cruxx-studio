@@ -1,104 +1,113 @@
 import { NextResponse } from "next/server";
+import { sql, ensureDb } from "@/lib/db";
 import { authorizeApiRequest } from "@/lib/publicApi";
-import { composeDropSheet, renderCardPng } from "@/lib/renderCards";
-import { loadCharacters } from "@/lib/queries";
-import { RARITIES, type CharacterRecord, type Rarity, type VariantRecord } from "@/lib/svgFactory";
-import { ensureDb } from "@/lib/db";
-
-export const maxDuration = 60;
+import { getObject } from "@/lib/storage";
+import { resolveEdition } from "@/lib/editions";
 
 /**
- * POST /api/create/drop — mint a drop sheet: {drops:[{character_id, card_type?, variant_key?}]}
- * Renders up to 3 cards side-by-side into one combined PNG (base64).
- * Auth: Authorization: Bearer cx_… + origin allow-list (portal).
+ * GET /api/create/drop — up to three baked cards in ONE combined PNG
+ * (horizontal drop, 24px gutters, alternating vertical stagger).
+ *
+ *   ?characters=a,b,c       (default: three most-recently published characters)
+ *   &edition=Common
+ *
+ * Auth + caching identical to /api/create/card.
  */
 
-interface DropSpec {
-  character_id?: string;
-  card_type?: string;
-  variant_key?: string;
+interface Pick {
+  character_id: string;
+  rev_id: string;
 }
 
-function normalizeRarity(input: string | undefined): Rarity | null {
-  const value = String(input ?? "").trim().toUpperCase();
-  return (RARITIES as readonly string[]).includes(value) ? (value as Rarity) : null;
-}
-
-export async function POST(request: Request) {
+export async function GET(request: Request) {
   const auth = await authorizeApiRequest(request);
   if (!auth.ok) {
     return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
 
-  let body: { drops?: DropSpec[] };
-  try {
-    body = (await request.json()) as { drops?: DropSpec[] };
-  } catch {
-    return NextResponse.json({ error: "Body must be JSON" }, { status: 400 });
+  const url = new URL(request.url);
+  const edition = resolveEdition(url.searchParams.get("edition"));
+  const requested = (url.searchParams.get("characters") ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .slice(0, 3);
+
+  await ensureDb();
+
+  const findFor = (characterId: string) => sql`
+    SELECT character_id, rev_id
+    FROM cards
+    WHERE character_id = ${characterId}
+      AND status = 'published' AND rev_id IS NOT NULL
+    ORDER BY updated_at DESC LIMIT 1`;
+
+  let picks: Pick[];
+  if (requested.length > 0) {
+    const rows = await Promise.all(requested.map((id) => findFor(id)));
+    picks = rows.map((r) => r[0]).filter(Boolean) as Pick[];
+  } else {
+    picks = (await sql`
+      SELECT DISTINCT ON (character_id) character_id, rev_id
+      FROM cards
+      WHERE status = 'published' AND rev_id IS NOT NULL
+      ORDER BY character_id, updated_at DESC
+      LIMIT 3`) as Pick[];
   }
 
-  const drops = Array.isArray(body.drops) ? body.drops : [];
-  if (drops.length === 0) {
+  if (picks.length === 0) {
+    return NextResponse.json({ error: "No published cards" }, { status: 404 });
+  }
+
+  const { default: sharp } = await import("sharp");
+  const CARD = 750;
+  const STAGGER = 24;
+  const GAP = 24;
+
+  const pngBuffers: Buffer[] = [];
+  for (const pick of picks) {
+    const revRows = await sql`
+      SELECT variants FROM revisions WHERE rev_id = ${pick.rev_id}`;
+    const variants = (revRows[0]?.variants ?? {}) as Record<string, string>;
+    const key = variants[edition.id];
+    if (!key) continue;
+    const obj = await getObject(key);
+    if (!obj) continue;
+    pngBuffers.push(Buffer.from(obj.bytes));
+  }
+
+  if (pngBuffers.length === 0) {
     return NextResponse.json(
-      { error: "'drops' must be a non-empty array of {character_id, card_type?}" },
-      { status: 400 }
+      { error: `Edition not baked: ${edition.id}` },
+      { status: 404 }
     );
   }
-  // Guard the raster pipeline on the 1GB box: cap and proceed with the first 3.
-  const capped = drops.slice(0, 3);
 
-  try {
-    await ensureDb();
-    const roster = await loadCharacters();
-    const byId = new Map(roster.map((c) => [c.character_id, c] as const));
+  const sheetW = pngBuffers.length * CARD + (pngBuffers.length - 1) * GAP;
+  const sheetH = CARD + STAGGER * 2 + STAGGER; // include stagger headroom
+  const composites = pngBuffers.map((input, i) => ({
+    input,
+    left: i * (CARD + GAP),
+    top: STAGGER + (i % 2 === 1 ? STAGGER : 0),
+  }));
 
-    type Resolved = { record: CharacterRecord; variant?: VariantRecord; rarity: Rarity };
-    const resolved: Resolved[] = [];
-    for (const drop of capped) {
-      const card = byId.get(String(drop.character_id ?? ""));
-      if (!card) {
-        return NextResponse.json(
-          { error: `Unknown character_id: ${drop.character_id}` },
-          { status: 404 }
-        );
-      }
-      const rarity = normalizeRarity(drop.card_type) ?? "MYTHIC";
-      const key = String(drop.variant_key ?? "base");
-      const variant =
-        card.variants.find((v) => v.variant_key === key) ?? card.variants[0] ?? undefined;
-      if (!variant) {
-        return NextResponse.json(
-          { error: `Character ${card.character_id} has no variants` },
-          { status: 409 }
-        );
-      }
-      resolved.push({ record: card, variant, rarity });
-    }
+  const png = await sharp({
+    create: {
+      width: sheetW,
+      height: sheetH,
+      channels: 4,
+      background: { r: 0, g: 0, b: 0, alpha: 0 },
+    },
+  })
+    .composite(composites)
+    .png()
+    .toBuffer();
 
-    // Sequential — sharp memory discipline on low-RAM hosts.
-    const rendered = [];
-    for (const r of resolved) {
-      rendered.push(await renderCardPng(r.record, r.variant as VariantRecord, r.rarity));
-    }
-    const sheet = await composeDropSheet(rendered);
-
-    return NextResponse.json({
-      png: sheet.png.toString("base64"),
-      mime: "image/png",
-      width: sheet.width,
-      height: sheet.height,
-      count: resolved.length,
-      requested: drops.length,
-      cards: resolved.map((r) => ({
-        character_id: r.record.character_id,
-        name: r.record.name,
-        variant_key: r.variant?.variant_key ?? "base",
-        card_type: r.rarity,
-        card_code: r.variant?.card_code ?? "",
-      })),
-    });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Render failed";
-    return NextResponse.json({ error: message }, { status: 500 });
-  }
+  return new Response(png, {
+    status: 200,
+    headers: {
+      "content-type": "image/png",
+      "cache-control": "public, max-age=300",
+    },
+  });
 }

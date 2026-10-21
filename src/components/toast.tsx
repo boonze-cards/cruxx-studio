@@ -20,6 +20,8 @@ interface ToastItem {
 
 interface ToastApi {
   toast: (item: { title: string; description?: string; variant?: ToastVariant }) => void;
+  error: (title: string, description?: string) => void;
+  success: (title: string, description?: string) => void;
 }
 
 const ToastContext = createContext<ToastApi | null>(null);
@@ -55,8 +57,17 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     [dismiss]
   );
 
+  const error = useCallback(
+    (title: string, description?: string) => void toast({ title, description, variant: "error" }),
+    [toast]
+  );
+  const success = useCallback(
+    (title: string, description?: string) => void toast({ title, description, variant: "success" }),
+    [toast]
+  );
+
   return (
-    <ToastContext.Provider value={{ toast }}>
+    <ToastContext.Provider value={{ toast, error, success }}>
       {children}
       <div className="pointer-events-none fixed bottom-4 right-4 z-[100] flex w-80 flex-col gap-2">
         {toasts.map((t) => (

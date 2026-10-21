@@ -1,140 +1,91 @@
 import { NextResponse } from "next/server";
-import { db, ensureDb, ensureCategory, CHARACTER_UPSERT_SQL, characterUpsertArgs, VARIANT_UPSERT_SQL, variantUpsertArgs } from "@/lib/db";
-import { loadCharacters } from "@/lib/queries";
-import { deriveCardCode } from "@/lib/svgFactory";
+import { sql, ensureDb } from "@/lib/db";
+import { SESSION_COOKIE, verifySessionToken } from "@/lib/auth";
 
-function tagsToJson(value: unknown): string {
-  if (typeof value === "string") {
-    const trimmed = value.trim();
-    if (!trimmed) return "[]";
-    try {
-      const parsed = JSON.parse(trimmed);
-      return JSON.stringify(Array.isArray(parsed) ? parsed.map(String) : [String(parsed)]);
-    } catch {
-      return JSON.stringify(
-        trimmed.split(/[;|]/).map((t) => t.trim()).filter(Boolean)
-      );
-    }
-  }
-  if (Array.isArray(value)) {
-    return JSON.stringify(value.map(String));
-  }
-  return "[]";
+/** Roster — characters with their minimal v1 cards. */
+
+async function requireAdmin(request: Request): Promise<boolean> {
+  const cookie = request.headers.get("cookie") ?? "";
+  const match = cookie.match(new RegExp(`${SESSION_COOKIE}=([^;]+)`));
+  return (await verifySessionToken(match?.[1] ?? null)) !== null;
 }
 
-/** Character loading lives in `src/lib/queries.ts` (shared with Data Hub). */
-
-export async function GET() {
-  try {
-    await ensureDb();
-    return NextResponse.json(await loadCharacters());
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Unknown error";
-    return NextResponse.json({ error: message }, { status: 500 });
+export async function GET(request: Request) {
+  if (!(await requireAdmin(request))) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+  await ensureDb();
+  const characters = await sql`
+    SELECT character_id, name, area, created_at
+    FROM characters ORDER BY name`;
+
+  const cards = await sql`
+    SELECT card_id, character_id, area, variant, edition,
+           image, status, rev_id, image_hash, created_at, updated_at
+    FROM cards ORDER BY character_id, created_at`;
+
+  const chars = characters.map((c) => ({
+    character_id: c.character_id,
+    name: c.name,
+    area: c.area,
+    created_at: c.created_at.toISOString(),
+    cards: cards
+      .filter((k) => k.character_id === c.character_id)
+      .map((k) => ({
+        card_id: k.card_id,
+        character_id: k.character_id,
+        area: k.area,
+        variant: k.variant,
+        edition: k.edition,
+        image: k.image,
+        status: k.status,
+        rev_id: k.rev_id,
+        image_hash: k.image_hash,
+        created_at: k.created_at.toISOString(),
+        updated_at: k.updated_at.toISOString(),
+      })),
+  }));
+
+  return NextResponse.json({ characters: chars });
 }
 
 export async function POST(request: Request) {
-  try {
-    await ensureDb();
-    const body = await request.json();
-
-    const character_id = String(body?.character_id ?? "").trim();
-    const name = String(body?.name ?? "").trim();
-
-    const problems: string[] = [];
-    if (!character_id) problems.push("character_id is required");
-    else if (!/^[a-zA-Z0-9_-]+$/.test(character_id))
-      problems.push("character_id may only contain letters, digits, - and _");
-    if (!name) problems.push("name is required");
-    if (problems.length > 0) {
-      return NextResponse.json({ error: problems.join("; ") }, { status: 400 });
-    }
-
-    const character = {
-      character_id,
-      name,
-      category: String(body?.category ?? "General").trim() || "General",
-      tags: tagsToJson(body?.tags),
-      attack: Math.max(0, Math.round(Number(body?.attack) || 0)),
-      defense: Math.max(0, Math.round(Number(body?.defense) || 0)),
-      health: Math.max(0, Math.round(Number(body?.health) || 0)),
-      image_url: String(body?.image_url ?? "").trim(),
-      fg_image: String(body?.fg_image ?? "").trim() || null,
-      bg_image: String(body?.bg_image ?? "").trim() || null,
-      frame_variant: String(body?.frame_variant ?? "").trim(),
-      artwork_variant: "",
-      wishlist_count: Math.max(
-        0,
-        Math.round(Number(body?.wishlist_count) || 0)
-      ),
-    };
-
-    await ensureCategory(character.category);
-
-    await db.execute({
-      sql: CHARACTER_UPSERT_SQL,
-      args: characterUpsertArgs(character),
-    });
-
-    // Guarantee the protected 'base' variant exists for this character.
-    // Its print fields follow the character defaults whenever the character
-    // upsert provides them (new character) — existing variant rows are NOT
-    // clobbered on edits unless explicitly provided via /api/variants.
-    if (body?.initialize_base_variant === true) {
-      const [{ n }] = (
-        await db.execute({
-          sql: `SELECT COUNT(*) AS n FROM character_variants
-                 WHERE character_id = ? AND variant_key = 'base'`,
-          args: [character_id],
-        })
-      ).rows as unknown as Array<{ n: number }>;
-      if (Number(n) === 0) {
-        await db.execute({
-          sql: VARIANT_UPSERT_SQL,
-          args: variantUpsertArgs({
-            character_id,
-            variant_key: "base",
-            variant_name: "Base",
-            image_url: character.image_url || null,
-            frame_variant: character.frame_variant || null,
-            card_code: deriveCardCode(name, 1),
-            edition: 1,
-          }),
-        });
-      }
-    }
-
-    return NextResponse.json({ success: true, character_id });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Unknown error";
-    return NextResponse.json({ error: message }, { status: 400 });
+  if (!(await requireAdmin(request))) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-}
+  const body = (await request.json().catch(() => ({}))) as {
+    name?: string;
+    area?: string;
+  };
+  const name = String(body.name ?? "").trim();
+  if (!name) {
+    return NextResponse.json({ error: "Missing name" }, { status: 400 });
+  }
+  const area = String(body.area ?? "General").trim() || "General";
+  const characterId =
+    name
+      .toLowerCase()
+      .normalize("NFKD")
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 48) || `c_${Date.now().toString(36)}`;
 
-export async function DELETE(request: Request) {
+  await ensureDb();
   try {
-    await ensureDb();
-    const { searchParams } = new URL(request.url);
-    const id = searchParams.get("character_id");
-    if (!id) {
-      return NextResponse.json({ error: "Missing character_id" }, { status: 400 });
-    }
-
-    await db.batch(
-      [
-        {
-          sql: "DELETE FROM character_variants WHERE character_id = ?",
-          args: [id],
-        },
-        { sql: "DELETE FROM characters WHERE character_id = ?", args: [id] },
-      ],
-      "write"
+    await sql`
+      INSERT INTO characters (character_id, name, area)
+      VALUES (${characterId}, ${name}, ${area})`;
+  } catch {
+    return NextResponse.json(
+      { error: "Character id already exists" },
+      { status: 409 }
     );
-
-    return NextResponse.json({ success: true });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Unknown error";
-    return NextResponse.json({ error: message }, { status: 500 });
   }
+
+  await sql`
+    INSERT INTO cards (card_id, character_id, area, variant, edition)
+    VALUES (c_${characterId}, ${characterId}, ${area}, 'Base', 'Common')
+    ON CONFLICT (card_id) DO NOTHING`;
+
+  return NextResponse.json({ character_id: characterId }, { status: 201 });
 }
