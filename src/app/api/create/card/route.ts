@@ -56,7 +56,6 @@ async function handle(request: Request) {
   const character = url.searchParams.get("character")?.trim() ?? "";
   const edition = resolveEdition(url.searchParams.get("edition"));
   const wantBase64 = url.searchParams.get("format") === "base64";
-  void edition;
 
   if (!character) {
     return NextResponse.json(
