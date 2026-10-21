@@ -16,9 +16,15 @@ export async function proxy(request: NextRequest) {
   if (PUBLIC_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`))) {
     return NextResponse.next();
   }
-  const user = await verifySessionToken(
-    request.cookies.get(SESSION_COOKIE)?.value
-  );
+  const cookie = request.cookies.get(SESSION_COOKIE)?.value;
+  const user = await verifySessionToken(cookie);
+  if (process.env.NODE_ENV === "development") {
+    console.log(
+      `[gate] ${request.method} ${pathname} cookie=${cookie ? "yes" : "NO"} → ${
+        user ? "allow" : pathname.startsWith("/api") ? "401" : "→/login"
+      }`
+    );
+  }
 
   if (pathname.startsWith("/api")) {
     if (!user) {
