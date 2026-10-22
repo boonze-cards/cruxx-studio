@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { sql, ensureDb, SCHEMA_VERSION } from "@/lib/db";
+import { logActivity, sql, ensureDb, SCHEMA_VERSION } from "@/lib/db";
 import { putObject, deleteObject } from "@/lib/storage";
 import { sha256HexBytes, sha256Text, canonicalize } from "@/lib/hash";
 import { EDITIONS } from "@/lib/editions";
@@ -219,6 +219,14 @@ export async function finalizeRevision(opts: {
       UPDATE cards
       SET status = 'published', rev_id = ${revId}, updated_at = now()
       WHERE card_id = ${card.card_id}`;
+
+    await logActivity(force ? "publish.overwrite" : "publish.published", card.card_id, {
+      rev_id: revId,
+      character_id: card.character_id,
+      variant: card.variant,
+      tiers: Object.keys(variants),
+      edited: Boolean(editHash),
+    });
   } catch (error) {
     // best-effort cleanup of freshly written artifacts so a failed publish
     // never leaves half a revision behind

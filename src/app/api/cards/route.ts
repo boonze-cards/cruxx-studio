@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { sql, ensureDb } from "@/lib/db";
+import { logActivity, sql, ensureDb } from "@/lib/db";
 import { SESSION_COOKIE, verifySessionToken } from "@/lib/auth";
 import { AREA_OPTIONS } from "@/lib/areas";
 
@@ -60,6 +60,9 @@ export async function POST(request: Request) {
     RETURNING card_id, character_id, area, variant, edition, status`;
 
   const k = rows[0];
+  await logActivity("variant.opened", k.card_id, {
+    character_id: k.character_id, variant: k.variant, area: k.area,
+  });
   return NextResponse.json(
     {
       card_id: k.card_id,

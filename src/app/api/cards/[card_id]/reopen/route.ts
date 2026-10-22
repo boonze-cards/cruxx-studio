@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { sql, ensureDb } from "@/lib/db";
+import { logActivity, sql, ensureDb } from "@/lib/db";
 import { SESSION_COOKIE, verifySessionToken } from "@/lib/auth";
 
 async function requireAdmin(request: Request): Promise<boolean> {
@@ -37,5 +37,6 @@ export async function POST(
       { status: 409 }
     );
   }
+  await logActivity("card.reopened", card_id, {});
   return NextResponse.json({ ok: true, status: "draft" });
 }

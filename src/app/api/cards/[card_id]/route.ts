@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { sql, ensureDb } from "@/lib/db";
+import { logActivity, sql, ensureDb } from "@/lib/db";
 import { deleteObject } from "@/lib/storage";
 import { SESSION_COOKIE, verifySessionToken } from "@/lib/auth";
 import { AREA_OPTIONS } from "@/lib/areas";
@@ -102,6 +102,9 @@ export async function DELETE(
     await sql`DELETE FROM publish_staging WHERE card_id = ${card_id}`;
     await sql`DELETE FROM revisions WHERE card_id = ${card_id}`;
     await sql`DELETE FROM cards WHERE card_id = ${card_id}`;
+    await logActivity("card.deleted", card_id, {
+      force: true, revisions_removed: revRows.length, artifacts_removed: keys.size,
+    });
     return NextResponse.json({
       deleted: card_id,
       revisions_removed: revRows.length,
@@ -124,5 +127,6 @@ export async function DELETE(
     await deleteObject(rows[0].edited_image).catch(() => undefined);
   }
   await sql`DELETE FROM publish_staging WHERE card_id = ${card_id}`;
+  await logActivity("card.deleted", card_id, { force: false });
   return NextResponse.json({ ok: true });
 }

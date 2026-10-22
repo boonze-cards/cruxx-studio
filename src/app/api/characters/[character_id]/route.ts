@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { sql, ensureDb } from "@/lib/db";
+import { logActivity, sql, ensureDb } from "@/lib/db";
 import { deleteObject } from "@/lib/storage";
 import { SESSION_COOKIE, verifySessionToken } from "@/lib/auth";
 import { AREA_OPTIONS } from "@/lib/areas";
@@ -144,6 +144,9 @@ export async function PATCH(
   if (rows.length === 0) {
     return NextResponse.json({ error: "Character not found" }, { status: 404 });
   }
+  await logActivity("character.updated", character_id, {
+    name: name ?? undefined, area: area ?? undefined,
+  });
   return NextResponse.json(rows[0]);
 }
 
@@ -201,5 +204,9 @@ export async function DELETE(
   if (deleted.length === 0) {
     return NextResponse.json({ error: "Character not found" }, { status: 404 });
   }
+  await logActivity("character.deleted", character_id, {
+    artifacts_removed: keys.size,
+    cards: cardIds.length,
+  });
   return NextResponse.json({ deleted: character_id, artifacts_removed: keys.size });
 }

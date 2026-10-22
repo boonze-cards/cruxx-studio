@@ -85,6 +85,18 @@ CREATE TABLE IF NOT EXISTS publish_staging (
   created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (publish_id, tier)
 );
+
+-- Operational activity feed (dashboard): every studio mutation appends
+-- one human-readable row. Never a dependency — logging failures are
+-- swallowed so the feed can never break a real operation.
+CREATE TABLE IF NOT EXISTS activity (
+  id       BIGSERIAL PRIMARY KEY,
+  at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+  action   TEXT NOT NULL,
+  target   TEXT,
+  detail   JSONB NOT NULL DEFAULT '{}'::jsonb
+);
+CREATE INDEX IF NOT EXISTS idx_activity_at ON activity(at DESC);
 `;
 
 /**
@@ -132,6 +144,20 @@ export interface CardRow {
 
 export function cardKey(cardId: string, stamp: number, ext: string): string {
   return `art/${cardId}.${stamp}.${ext.replace(/[^a-z0-9]/gi, "").toLowerCase()}`;
+}
+
+/** Append to the activity feed (fire-and-forget — never fails a caller). */
+export async function logActivity(
+  action: string,
+  target: string | null,
+  detail: Record<string, unknown> = {}
+): Promise<void> {
+  await sql`
+    INSERT INTO activity (action, target, detail)
+    VALUES (${action}, ${target}, ${sql.json(detail as unknown as Parameters<typeof sql.json>[0])})`
+    .catch((error) => {
+      console.error("[activity] log failed:", error instanceof Error ? error.message : error);
+    });
 }
 
 /* ────────────────────────── seed ────────────────────────── */

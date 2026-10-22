@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { sql, ensureDb } from "@/lib/db";
+import { logActivity, sql, ensureDb } from "@/lib/db";
 import { putObject, deleteObject } from "@/lib/storage";
 import { sha256HexBytes } from "@/lib/hash";
 import { SESSION_COOKIE, verifySessionToken } from "@/lib/auth";
@@ -47,6 +47,7 @@ export async function POST(
     UPDATE cards SET edited_image = ${key}, edit_hash = ${editHash}, updated_at = now()
     WHERE card_id = ${card_id}`;
 
+  await logActivity("working.saved", card_id, { edited_image: key, edit_hash: editHash });
   return NextResponse.json({ edited_image: key, edit_hash: editHash }, { status: 201 });
 }
 
@@ -73,5 +74,6 @@ export async function DELETE(
   if (rows[0].edited_image) {
     await deleteObject(rows[0].edited_image).catch(() => undefined);
   }
+  await logActivity("working.cleared", card_id, {});
   return NextResponse.json({ cleared: true });
 }

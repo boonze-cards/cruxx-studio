@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { sql, ensureDb, cardKey } from "@/lib/db";
+import { logActivity, sql, ensureDb, cardKey } from "@/lib/db";
 import { putObject } from "@/lib/storage";
 import { sha256HexBytes } from "@/lib/hash";
 import { SESSION_COOKIE, verifySessionToken } from "@/lib/auth";
@@ -58,5 +58,6 @@ export async function POST(
     );
   }
 
+  await logActivity("art.uploaded", card_id, { image: key, image_hash: hash });
   return NextResponse.json({ image: key, image_hash: hash });
 }

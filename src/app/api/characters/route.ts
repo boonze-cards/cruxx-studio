@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { sql, ensureDb } from "@/lib/db";
+import { logActivity, sql, ensureDb } from "@/lib/db";
 import { SESSION_COOKIE, verifySessionToken } from "@/lib/auth";
 
 /** Roster — characters with their minimal v1 cards. */
@@ -90,5 +90,6 @@ export async function POST(request: Request) {
     VALUES (${"c_" + characterId}, ${characterId}, ${area}, 'Base', 'Common')
     ON CONFLICT (card_id) DO NOTHING`;
 
+  await logActivity("character.created", characterId, { name, area });
   return NextResponse.json({ character_id: characterId }, { status: 201 });
 }

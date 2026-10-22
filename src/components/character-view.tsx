@@ -142,7 +142,7 @@ function Dossier() {
         return;
       }
       toast.success(`Deleted ${c.character_id} (${payload.artifacts_removed} artifacts removed)`);
-      window.location.href = "/";
+      window.location.href = "/registry";
     } finally {
       setBusy(false);
     }
@@ -152,8 +152,8 @@ function Dossier() {
     return (
       <div className="flex h-dvh flex-col items-center justify-center gap-3">
         <p className="text-sm text-muted-foreground">No character with id.</p>
-        <Link href="/" className="text-xs underline">
-          ← back to the roster board
+        <Link href="/registry" className="text-xs underline">
+          ← back to the registry
         </Link>
       </div>
     );
@@ -171,15 +171,6 @@ function Dossier() {
 
   return (
     <div className="mx-auto min-h-dvh w-full max-w-5xl space-y-6 px-6 py-8">
-      {/* breadcrumb */}
-      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-        <Link href="/" className="hover:underline">
-          ← Board
-        </Link>
-        <span>/</span>
-        <code>{character.character_id}</code>
-      </div>
-
       {/* header */}
       <header className="space-y-3 rounded-2xl border border-border bg-card/70 p-5">
         <div className="flex flex-wrap items-center gap-3">
