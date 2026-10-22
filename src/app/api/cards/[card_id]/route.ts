@@ -25,6 +25,8 @@ export async function PATCH(
   const area = typeof body.area === "string" ? body.area.trim() : null;
   const variant = typeof body.variant === "string" ? body.variant.trim() : null;
   const edition = typeof body.edition === "string" ? body.edition.trim() : null;
+  const edit =
+    body.edit !== null && typeof body.edit === "object" ? body.edit : null;
 
   if (area && !AREA_OPTIONS.includes(area)) {
     return NextResponse.json({ error: `Unknown area: ${area}` }, { status: 400 });
@@ -39,9 +41,10 @@ export async function PATCH(
       area        = COALESCE(${area}, area),
       variant     = COALESCE(${variant}, variant),
       edition     = COALESCE(${edition}, edition),
+      edit        = COALESCE(${edit !== null ? sql.json(edit as unknown as Parameters<typeof sql.json>[0]) : sql`NULL`}, edit),
       updated_at  = now()
     WHERE card_id = ${card_id} AND status = 'draft'
-    RETURNING card_id, area, variant, edition, status`;
+    RETURNING card_id, area, variant, edition, status, edit`;
 
   if (rows.length === 0) {
     return NextResponse.json(
@@ -56,6 +59,7 @@ export async function PATCH(
     variant: k.variant,
     edition: k.edition,
     status: k.status,
+    edit: k.edit,
   });
 }
 

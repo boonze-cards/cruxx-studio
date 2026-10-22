@@ -21,7 +21,7 @@ export async function GET(request: Request) {
 
   const cards = await sql`
     SELECT card_id, character_id, area, variant, edition,
-           image, status, rev_id, image_hash, created_at, updated_at
+           image, status, rev_id, image_hash, edit, created_at, updated_at
     FROM cards ORDER BY character_id, created_at`;
 
   const chars = characters.map((c) => ({
@@ -41,6 +41,7 @@ export async function GET(request: Request) {
         status: k.status,
         rev_id: k.rev_id,
         image_hash: k.image_hash,
+        edit: k.edit,
         created_at: k.created_at.toISOString(),
         updated_at: k.updated_at.toISOString(),
       })),

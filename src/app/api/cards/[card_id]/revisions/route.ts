@@ -28,14 +28,14 @@ export async function GET(
     card_id,
     revisions: rows.map((r) => {
       const variants = (typeof r.variants === "string" ? JSON.parse(r.variants) : r.variants ?? {}) as Record<string, string>;
-      const inputs = typeof r.inputs === "string" ? JSON.parse(r.inputs) : r.inputs ?? {};
-      return {
+      const inputs = typeof r.inputs === "string" ? JSON.parse(r.inputs) : r.inputs ?? {};      return {
         rev_id: r.rev_id,
         schema_version: r.schema_version,
         tiers: Object.keys(variants),
         variants,
         engine: (inputs as { engine?: string }).engine ?? r.engine,
         image_hash: (inputs as { image_hash?: string }).image_hash ?? null,
+        edit: (inputs as { edit?: unknown }).edit ?? null,
         created_at: r.created_at.toISOString(),
       };
     }),
