@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { sql, ensureDb } from "@/lib/db";
-import { putObject } from "@/lib/storage";
+import { putObject, deleteObject } from "@/lib/storage";
 import { sha256HexBytes } from "@/lib/hash";
 import { SESSION_COOKIE, verifySessionToken } from "@/lib/auth";
 
@@ -48,4 +48,30 @@ export async function POST(
     WHERE card_id = ${card_id}`;
 
   return NextResponse.json({ edited_image: key, edit_hash: editHash }, { status: 201 });
+}
+
+/** DELETE — clear the working image: back to raw artwork as the bake base. */
+export async function DELETE(
+  request: Request,
+  { params }: { params: Promise<{ card_id: string }> }
+) {
+  const cookie = request.headers.get("cookie") ?? "";
+  const match = cookie.match(new RegExp(`${SESSION_COOKIE}=([^;]+)`));
+  if ((await verifySessionToken(match?.[1] ?? null)) === null) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  const { card_id } = await params;
+
+  await ensureDb();
+  const rows = await sql`
+    UPDATE cards SET edited_image = NULL, edit_hash = NULL, updated_at = now()
+    WHERE card_id = ${card_id}
+    RETURNING edited_image`;
+  if (rows.length === 0) {
+    return NextResponse.json({ error: "Card not found" }, { status: 404 });
+  }
+  if (rows[0].edited_image) {
+    await deleteObject(rows[0].edited_image).catch(() => undefined);
+  }
+  return NextResponse.json({ cleared: true });
 }

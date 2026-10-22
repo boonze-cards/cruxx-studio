@@ -35,7 +35,7 @@ export async function GET(
         variants,
         engine: (inputs as { engine?: string }).engine ?? r.engine,
         image_hash: (inputs as { image_hash?: string }).image_hash ?? null,
-        edit: (inputs as { edit?: unknown }).edit ?? null,
+        edited: Boolean((inputs as { edit_hash?: string }).edit_hash ?? (inputs as { edit?: unknown }).edit),
         created_at: r.created_at.toISOString(),
       };
     }),
