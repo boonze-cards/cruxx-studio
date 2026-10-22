@@ -1,0 +1,51 @@
+import { NextResponse } from "next/server";
+import { sql, ensureDb } from "@/lib/db";
+import { putObject } from "@/lib/storage";
+import { sha256HexBytes } from "@/lib/hash";
+import { SESSION_COOKIE, verifySessionToken } from "@/lib/auth";
+
+/**
+ * POST /api/cards/<card_id>/edited-art — persist the designer's edited
+ * working image (Studio sends the editor's output PNG after every save).
+ * Stored as art/<card_id>.edited.png; the bake pipeline uses this instead
+ * of the raw artwork when present.
+ */
+export async function POST(
+  request: Request,
+  { params }: { params: Promise<{ card_id: string }> }
+) {
+  const cookie = request.headers.get("cookie") ?? "";
+  const match = cookie.match(new RegExp(`${SESSION_COOKIE}=([^;]+)`));
+  if ((await verifySessionToken(match?.[1] ?? null)) === null) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  const { card_id } = await params;
+
+  await ensureDb();
+  const exists = await sql`SELECT card_id FROM cards WHERE card_id = ${card_id}`;
+  if (exists.length === 0) {
+    return NextResponse.json({ error: "Card not found" }, { status: 404 });
+  }
+
+  let form: FormData;
+  try {
+    form = await request.formData();
+  } catch {
+    return NextResponse.json({ error: "Multipart form required" }, { status: 400 });
+  }
+  const file = form.get("image");
+  if (!(file instanceof File)) {
+    return NextResponse.json({ error: "Missing image file" }, { status: 400 });
+  }
+
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const editHash = sha256HexBytes(bytes);
+  const key = `art/${card_id}.edited.png`;
+
+  await putObject(key, bytes, "image/png");
+  await sql`
+    UPDATE cards SET edited_image = ${key}, edit_hash = ${editHash}, updated_at = now()
+    WHERE card_id = ${card_id}`;
+
+  return NextResponse.json({ edited_image: key, edit_hash: editHash }, { status: 201 });
+}

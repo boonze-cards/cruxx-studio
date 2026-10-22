@@ -8,14 +8,17 @@ import { getObject } from "@/lib/storage";
  * Immutable once uploaded.
  */
 export async function GET(
-  _request: Request,
+  request: Request,
   { params }: { params: Promise<{ card_id: string }> }
 ) {
   const { card_id } = await params;
+  const wantEdited = new URL(request.url).searchParams.get("edited") === "1";
   await ensureDb();
   const rows = await sql`
-    SELECT image FROM cards WHERE card_id = ${card_id}`;
-  const key = rows[0]?.image as string | undefined;
+    SELECT image, edited_image FROM cards WHERE card_id = ${card_id}`;
+  const key = wantEdited
+    ? (rows[0]?.edited_image as string | undefined)
+    : (rows[0]?.image as string | undefined);
   if (!key) {
     return NextResponse.json({ error: "Card has no image yet" }, { status: 404 });
   }

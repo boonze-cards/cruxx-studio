@@ -7,7 +7,7 @@ import { SimpleSelect } from "@/components/simple-select";
 import { AREA_OPTIONS } from "@/lib/areas";
 import { EDITIONS } from "@/lib/editions";
 import { CARD_WIDTH, CARD_HEIGHT, barOverlaySvg } from "@/lib/cardSvg";
-import { bakeEdition, sha256Hex, DEFAULT_EDIT, type EditState } from "@/lib/bake";
+import { bakeEdition, sha256Hex } from "@/lib/bake";
 
 /**
  * Card board — the roster side of the studio.
@@ -26,7 +26,8 @@ interface CardData {
   status: "draft" | "published";
   rev_id: string | null;
   image_hash: string | null;
-  edit?: unknown;
+  edited_image: string | null;
+  edit_hash: string | null;
   updated_at: string;
 }
 
@@ -111,22 +112,26 @@ function CardTile({ card, onChanged }: { card: CardData; onChanged: () => void }
   async function publish(force: boolean) {
     setBusy(true);
     try {
-      const artRes = await fetch(artUrl(card.card_id));
+      // publish bakes ALL four card types from the working image
+      // (Studio's edited image when present, raw artwork otherwise)
+      const working = card.edited_image
+        ? `${artUrl(card.card_id)}?edited=1&v=${card.edit_hash ?? ""}`
+        : artUrl(card.card_id);
+      const workingHash = card.edited_image ? card.edit_hash : null;
+      const artRes = await fetch(working);
       if (!artRes.ok) {
-        toast.error("Upload artwork before publishing");
+        toast.error("Artwork missing from store");
         return;
       }
       const imageHash = await sha256Hex(await artRes.arrayBuffer());
 
-      // publish bakes ALL four card types with the card's saved edit state
-      const savedEdit = (draft.edit ?? DEFAULT_EDIT) as EditState;
       const publishId = crypto.randomUUID();
+      const cacheFree = working.includes("?") ? `${working}&t=${Date.now()}` : `${working}?t=${Date.now()}`;
       for (const edition of EDITIONS) {
         const blob = await bakeEdition(
-          `${artUrl(card.card_id)}?v=${draft.image_hash ?? Date.now()}`,
+          cacheFree,
           { area: draft.area, variant: draft.variant },
-          { label: edition.label, accent: edition.accent },
-          savedEdit
+          { label: edition.label, accent: edition.accent }
         );
         const dataUrl = await blobToDataUrl(blob);
         const res = await fetch(`/api/cards/${card.card_id}/publish`, {
@@ -152,7 +157,7 @@ function CardTile({ card, onChanged }: { card: CardData; onChanged: () => void }
         body: JSON.stringify({
           publish_id: publishId,
           image_hash: imageHash,
-          edit: savedEdit,
+          edit_hash: workingHash ?? undefined,
           force,
         }),
       });
@@ -173,10 +178,7 @@ function CardTile({ card, onChanged }: { card: CardData; onChanged: () => void }
   }
 
   const editionMeta = EDITIONS.find((e) => e.id === draft.edition) ?? EDITIONS[0];
-  const hasEdits =
-    draft.edit !== null &&
-    typeof draft.edit === "object" &&
-    Object.keys(draft.edit as object).length > 0;
+  const hasEdits = Boolean(draft.edit_hash);
 
   return (
     <div className="flex gap-5 rounded-2xl border border-border bg-card/70 p-4">

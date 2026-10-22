@@ -45,10 +45,18 @@ export async function POST(
 
   await ensureDb();
   await putObject(key, bytes, mime);
-  await sql`
+  const rows = await sql`
     UPDATE cards
-    SET image = ${key}, image_hash = ${hash}, updated_at = now()
-    WHERE card_id = ${card_id} AND status = 'draft'`;
+    SET image = ${key}, image_hash = ${hash},
+        edited_image = NULL, edit_hash = NULL, updated_at = now()
+    WHERE card_id = ${card_id} AND status = 'draft'
+    RETURNING card_id`;
+  if (rows.length === 0) {
+    return NextResponse.json(
+      { error: "Card not found or published (reopen before replacing artwork)" },
+      { status: 409 }
+    );
+  }
 
   return NextResponse.json({ image: key, image_hash: hash });
 }

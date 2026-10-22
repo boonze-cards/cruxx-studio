@@ -26,7 +26,7 @@ export async function POST(
   }
   const { card_id } = await params;
 
-  let body: { publish_id?: string; image_hash?: string; force?: boolean; edit?: Record<string, unknown> };
+  let body: { publish_id?: string; image_hash?: string; force?: boolean; edit_hash?: string };
   try {
     body = await request.json();
   } catch {
@@ -80,7 +80,7 @@ export async function POST(
       bytes: row.data as unknown as Uint8Array,
       hash: row.content_hash,
     })),
-    edit: body.edit,
+    editHash: body.edit_hash,
     force: body.force === true,
   });
 

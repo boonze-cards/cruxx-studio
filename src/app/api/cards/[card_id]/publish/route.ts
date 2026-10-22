@@ -62,7 +62,8 @@ export async function POST(
     dataUrl?: string;
     image_hash?: string;
     force?: boolean;
-    edit?: Record<string, unknown>;
+    /** sha256 of the studio's edited working image (raster editor) */
+    edit_hash?: string;
   };
   try {
     body = await request.json();
@@ -141,7 +142,7 @@ export async function POST(
       bytes,
       hash: sha256HexBytes(bytes),
     })),
-    edit: body.edit,
+    editHash: body.edit_hash,
     force: body.force === true,
   });
 }
@@ -164,11 +165,11 @@ export async function finalizeRevision(opts: {
     image: string;
   };
   tierContents: Array<{ tier: string; bytes: Uint8Array; hash: string }>;
-  /** live photo-editor state (zoom/pan/filters) — part of the fingerprint */
-  edit?: Record<string, unknown>;
+  /** sha256 of the edited working image — part of the fingerprint */
+  editHash?: string;
   force: boolean;
 }): Promise<NextResponse> {
-  const { engine, imageHash, card, tierContents, edit, force } = opts;
+  const { engine, imageHash, card, tierContents, editHash, force } = opts;
 
   const inputs: Record<string, unknown> = {
     schema_version: SCHEMA_VERSION,
@@ -181,7 +182,7 @@ export async function finalizeRevision(opts: {
     image_key: card.image,
     image_hash: imageHash,
     engine,
-    edit: edit ?? {},
+    edit_hash: editHash ?? "",
     tiers: Object.fromEntries(tierContents.map(({ tier, hash }) => [tier, hash])),
   };
   const revId = `r_${sha256Text(canonicalize(inputs)).slice(0, 40)}`;

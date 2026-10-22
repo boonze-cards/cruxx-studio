@@ -1,7 +1,7 @@
 "use client";
 
-import { Suspense } from "react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import dynamic from "next/dynamic";
+import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { Button, Input } from "@heroui/react";
@@ -10,26 +10,19 @@ import { SimpleSelect } from "@/components/simple-select";
 import { AREA_OPTIONS } from "@/lib/areas";
 import { EDITIONS } from "@/lib/editions";
 import { CARD_WIDTH, CARD_HEIGHT, barOverlaySvg } from "@/lib/cardSvg";
-import {
-  DEFAULT_EDIT,
-  PRESETS,
-  bakeEdition,
-  drawEditedArt,
-  normalizeEdit,
-  sha256Hex,
-  type EditPatch,
-  type EditState,
-} from "@/lib/bake";
+import { bakeEdition, sha256Hex } from "@/lib/bake";
 
 /**
- * Cruxx Studio — the rich editing workspace for ONE card.
+ * Cruxx Studio — rich editing workspace for ONE card.
  *
- * · large interactive canvas: drag-pan, wheel-zoom, rotate/flip
- * · light / color / effects stacks with live redraw (identical pixels to bake)
- * · preset looks one click away
- * · live type strip — all four card types previewed with their accents
- * · revision history with per-type thumbnails and edit-state restore
- * · undo / redo, keyboard control, auto-saved edit state (drafts)
+ * The photo editing UI is the embedded **Filerobot Image Editor** (MIT,
+ * battle-tested): crop, rotate, flip, fine-tune (brightness/contrast/
+ * hue/saturation/warmth/blur…), filters, resize, annotate. Our system adds
+ * only the imposed AREA·VARIANT·EDITION bar at bake time.
+ *
+ * Workflow: edit → the editor's Save persists the working image
+ * (`art/<id>.edited.png`, hashed into the revision fingerprint) → publish
+ * bakes ALL four card types from it. One publish ⇢ Common→Legendary.
  */
 
 interface CardData {
@@ -42,7 +35,8 @@ interface CardData {
   status: "draft" | "published";
   rev_id: string | null;
   image_hash: string | null;
-  edit?: unknown;
+  edited_image: string | null;
+  edit_hash: string | null;
 }
 
 interface RosterPayload {
@@ -53,17 +47,12 @@ interface RevisionRow {
   rev_id: string;
   tiers: string[];
   created_at: string;
-  engine: string | null;
-  edit: unknown;
+  edit_hash: string | null;
 }
 
 /* ─────────────────────────── helpers ─────────────────────────── */
 
-function clamp(v: number, lo: number, hi: number): number {
-  return Math.min(hi, Math.max(lo, v));
-}
-
-function artUrlOf(cardId: string): string {
+function rawArtUrl(cardId: string): string {
   return `/api/cards/${cardId}/image`;
 }
 
@@ -73,116 +62,39 @@ function barDataUri(area: string, variant: string, edition: string, accent: stri
   )}`;
 }
 
-async function blobToDataUrl(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(new Error("blob read failed"));
-    reader.readAsDataURL(blob);
-  });
-}
+const editorShellStyles = `
+  .FIE_root, .FIE_workspace-root, .FIE_tools-bar-wrapper { font-family: inherit; }
+`;
 
-function loadHtmlImage(src: string): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error("image load failed"));
-    img.src = src;
-  });
-}
-
-/** overlay SVG as an Image element (async decode) */
-function loadOverlay(
-  area: string,
-  variant: string,
-  edition: string,
-  accent: string
-): Promise<HTMLImageElement> {
-  return loadHtmlImage(barDataUri(area, variant, edition, accent));
-}
-
-/* ─────────────────────────── panel primitives ─────────────────────────── */
-
-function PanelTitle({ children }: { children: React.ReactNode }) {
-  return (
-    <p className="px-0.5 text-[10px] font-bold uppercase tracking-widest text-muted-foreground/70">
-      {children}
-    </p>
-  );
-}
-
-function SliderRow({
-  label,
-  value,
-  min,
-  max,
-  step,
-  suffix,
-  neutral,
-  onInput,
-  disabled,
-}: {
-  label: string;
-  value: number;
-  min: number;
-  max: number;
-  step: number;
-  suffix?: string;
-  neutral: number;
-  onInput: (v: number) => void;
-  disabled?: boolean;
-}) {
-  const touched = Math.abs(value - neutral) >= (step ?? 0.001);
-  return (
-    <label className="flex flex-col gap-1">
-      <span className="flex items-center justify-between text-[10px] font-bold uppercase tracking-widest text-muted-foreground/70">
-        <span>{label}</span>
-        <span className={touched ? "text-foreground" : ""}>
-          {step < 0.1 ? value.toFixed(2) : String(value)}
-          {suffix ?? ""}
-        </span>
-      </span>
-      <input
-        type="range"
-        min={min}
-        max={max}
-        step={step}
-        value={value}
-        disabled={disabled}
-        onChange={(e) => onInput(Number(e.target.value))}
-        className="h-1 w-full cursor-pointer appearance-none rounded-full bg-muted-foreground/25 accent-foreground"
-      />
-    </label>
-  );
-}
-
-function Panel({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <div className="space-y-3 rounded-xl border border-border bg-card/60 p-3.5">
-      <PanelTitle>{title}</PanelTitle>
-      {children}
+/** konva-based editor must never be SSR-bundled — client-only chunk */
+const FilerobotImageEditor = dynamic(() => import("react-filerobot-image-editor"), {
+  ssr: false,
+  loading: () => (
+    <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
+      Loading editor…
     </div>
-  );
-}
+  ),
+});
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <label className="flex min-w-0 flex-col gap-1 text-[10px] font-bold uppercase tracking-widest text-muted-foreground/70">
-      <span className="px-0.5">{label}</span>
-      {children}
-    </label>
-  );
-}
-
-const turnBtn =
-  "h-8 rounded-md border border-border bg-background text-sm font-bold text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40";
+const TABS = {
+  ADJUST: "Adjust",
+  FILTERS: "Filters",
+  ANNOTATE: "Annotate",
+  RESIZE: "Resize",
+} as const;
 
 /* ─────────────────────────── studio ─────────────────────────── */
 
 export function StudioClient() {
   return (
     <ToastProvider>
-      <Suspense fallback={<div className="flex h-dvh items-center justify-center text-sm text-muted-foreground">Loading studio…</div>}>
+      <Suspense
+        fallback={
+          <div className="flex h-dvh items-center justify-center text-sm text-muted-foreground">
+            Loading studio…
+          </div>
+        }
+      >
         <Studio />
       </Suspense>
     </ToastProvider>
@@ -194,78 +106,16 @@ function Studio() {
   const router = useRouter();
   const params = useParams<{ card_id: string }>();
   const cardId = params.card_id;
-  const fileRef = useRef<HTMLInputElement>(null);
 
   const [card, setCard] = useState<CardData | null>(null);
-  const [edit, setEdit] = useState<EditState>({ ...DEFAULT_EDIT });
   const [busy, setBusy] = useState(false);
-  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved">("idle");
   const [revisions, setRevisions] = useState<RevisionRow[] | null>(null);
-  const [canUndo, setCanUndo] = useState(false);
-  const [canRedo, setCanRedo] = useState(false);
+  // what the editor is currently editing (raw art / saved working image /
+  // a historical revision pulled back in as the base)
+  const [editorSource, setEditorSource] = useState<string | null>(null);
+  const [sourceLabel, setSourceLabel] = useState("raw artwork");
 
-  /* art + canvases */
-  const artRef = useRef<HTMLImageElement | null>(null);
-  const stageRef = useRef<HTMLCanvasElement>(null);
-  const miniRefs = useRef<Array<HTMLCanvasElement | null>>([]);
-
-  /* undo / redo */
-  const past = useRef<EditState[]>([]);
-  const future = useRef<EditState[]>([]);
-  const commitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lastCommitted = useRef<EditState>({ ...DEFAULT_EDIT });
-
-  function refreshUndoFlags(): void {
-    setCanUndo(past.current.length > 0);
-    setCanRedo(future.current.length > 0);
-  }
-
-  /**
-   * The one true redraw: stage + all four type minis. These canvases and the
-   * publish bake share drawEditedArt — pixels are identical by construction.
-   */
-  const draw = useCallback(
-    (editState: EditState) => {
-      const art = artRef.current;
-      if (!art) return;
-      const ed = normalizeEdit(editState);
-      const area = card?.area ?? "";
-      const variant = card?.variant ?? "";
-      const currentEdition = EDITIONS.find((e) => e.id === card?.edition) ?? EDITIONS[0];
-
-      const stage = stageRef.current;
-      if (stage) {
-        const ctx = stage.getContext("2d");
-        if (ctx) {
-          ctx.clearRect(0, 0, CARD_WIDTH, CARD_HEIGHT);
-          drawEditedArt(ctx, art, ed);
-          void loadOverlay(area, variant, currentEdition.label, currentEdition.accent).then(
-            (overlay) => ctx.drawImage(overlay, 0, 0)
-          );
-        }
-      }
-
-      EDITIONS.forEach((edition, i) => {
-        const mini = miniRefs.current[i];
-        if (!mini) return;
-        const ctx = mini.getContext("2d");
-        if (!ctx) return;
-        const s = mini.width / CARD_WIDTH;
-        ctx.setTransform(1, 0, 0, 1, 0, 0);
-        ctx.clearRect(0, 0, mini.width, mini.height);
-        ctx.save();
-        ctx.scale(s, s);
-        drawEditedArt(ctx, art, ed);
-        ctx.restore();
-        void loadOverlay(area, variant, edition.label, edition.accent).then((overlay) =>
-          ctx.drawImage(overlay, 0, 0, mini.width, mini.height)
-        );
-      });
-    },
-    [card?.area, card?.variant, card?.edition]
-  );
-
-  /* 1) fetch the card meta once */
+  /* fetch the card */
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -284,10 +134,8 @@ function Studio() {
         router.push("/");
         return;
       }
-      const restored = normalizeEdit(found.edit);
-      setLastCommitted(restored);
-      setEdit(restored);
       setCard(found);
+      setEditorSource(workingArtUrl(found));
     })();
     return () => {
       cancelled = true;
@@ -295,185 +143,38 @@ function Studio() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cardId]);
 
-  /* 2) load art whenever the raw artwork changes, then draw */
-  useEffect(() => {
-    if (!card?.image) {
-      artRef.current = null;
-      return;
-    }
-    let cancelled = false;
-    loadHtmlImage(`${artUrlOf(cardId)}?v=${card.image_hash ?? ""}`)
-      .catch(() => null)
-      .then((img) => {
-        if (cancelled) return;
-        artRef.current = img;
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [cardId, card?.image, card?.image_hash]);
-
-  /* 3) redraw on edit / field changes */
-  useEffect(() => {
-    void draw(edit);
-  }, [edit, draw]);
-
-  /* commit model: rapid edits coalesce into one undo entry and one save */
-  useEffect(() => {
-    const norm = normalizeEdit(edit);
-    if (JSON.stringify(norm) !== JSON.stringify(lastCommitted.current)) {
-      if (commitTimer.current) clearTimeout(commitTimer.current);
-      commitTimer.current = setTimeout(() => {
-        past.current.push({ ...lastCommitted.current });
-        if (past.current.length > 80) past.current.shift();
-        future.current = [];
-        lastCommitted.current = norm;
-        refreshUndoFlags();
-        void persistEdit(norm);
-      }, 450);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [edit]);
-
-  function setLastCommitted(ed: EditState): void {
-    lastCommitted.current = { ...ed };
+  /* the bake source artwork: edited working image when present */
+  function workingArtUrl(c: CardData): string {
+    return c.edited_image
+      ? `${rawArtUrl(c.card_id)}?edited=1&v=${c.edit_hash ?? ""}`
+      : `${rawArtUrl(c.card_id)}?v=${c.image_hash ?? ""}`;
   }
 
-  function apply(patch: EditPatch): void {
-    setEdit((prev) => normalizeEdit({ ...prev, ...patch }));
-  }
-
-  async function persistEdit(next: EditState): Promise<void> {
-    if (!card || card.status !== "draft") return;
-    setSaveState("saving");
-    try {
-      const res = await fetch(`/api/cards/${card.card_id}`, {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ edit: next }),
-      });
-      setSaveState(res.ok ? "saved" : "idle");
-    } catch {
-      setSaveState("idle");
+  /* editor's save handler → persist working image */
+  async function persistEdited(
+    saved: { imageBase64?: string; imageCanvas?: HTMLCanvasElement },
+    silent = false
+  ): Promise<string | null> {
+    let dataUrl: string | null = null;
+    if (saved.imageBase64) dataUrl = saved.imageBase64;
+    else if (saved.imageCanvas) dataUrl = saved.imageCanvas.toDataURL("image/png");
+    if (!dataUrl) {
+      toast.error("Editor returned no image");
+      return null;
     }
-  }
-
-  function undo(): void {
-    const prev = past.current.pop();
-    if (!prev) return;
-    future.current.push({ ...lastCommitted.current });
-    lastCommitted.current = prev;
-    setLastCommitted(prev);
-    setEdit(prev);
-    void persistEdit(prev);
-    refreshUndoFlags();
-  }
-
-  function redo(): void {
-    const next = future.current.pop();
-    if (!next) return;
-    past.current.push({ ...lastCommitted.current });
-    lastCommitted.current = next;
-    setLastCommitted(next);
-    setEdit(next);
-    void persistEdit(next);
-    refreshUndoFlags();
-  }
-
-  /* wheel zoom on the stage (non-passive listener) */
-  useEffect(() => {
-    const stage = stageRef.current;
-    if (!stage) return;
-    function onWheel(e: WheelEvent) {
-      e.preventDefault();
-      const factor = e.deltaY < 0 ? 1.06 : 1 / 1.06;
-      setEdit((prev) => {
-        const zoom = clamp(prev.zoom * factor, 1, 3);
-        const base = { ...prev, zoom };
-        if (zoom === 1) {
-          base.panX = 0;
-          base.panY = 0;
-        }
-        return normalizeEdit(base);
-      });
+    const blob = await (await fetch(dataUrl)).blob();
+    const form = new FormData();
+    form.append("image", new File([blob], `${cardId}.edited.png`, { type: "image/png" }));
+    const res = await fetch(`/api/cards/${cardId}/edited-art`, { method: "POST", body: form });
+    if (!res.ok) {
+      const { error } = await res.json().catch(() => ({ error: "Save failed" }));
+      if (!silent) toast.error(error);
+      return null;
     }
-    stage.addEventListener("wheel", onWheel, { passive: false });
-    return () => stage.removeEventListener("wheel", onWheel);
-  }, [card?.image]);
-
-  /* drag-to-pan */
-  function onPointerDown(e: React.PointerEvent<HTMLCanvasElement>) {
-    if (edit.zoom <= 1) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    const startX = e.clientX;
-    const startY = e.clientY;
-    const start = { panX: edit.panX, panY: edit.panY };
-    const canvas = e.currentTarget;
-    function onMove(ev: PointerEvent) {
-      const rect = canvas.getBoundingClientRect();
-      const dx = (ev.clientX - startX) / rect.height;
-      const dy = (ev.clientY - startY) / rect.height;
-      apply({
-        panX: clamp(start.panX + dx * 2, -1, 1),
-        panY: clamp(start.panY + dy * 2, -1, 1),
-      });
-    }
-    function onUp() {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-    }
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
+    const { edit_hash } = (await res.json()) as { edit_hash: string };
+    if (!silent) toast.success("Working image saved — it is what publish bakes");
+    return edit_hash;
   }
-
-  /* keyboard control */
-  useEffect(() => {
-    function onKey(e: KeyboardEvent) {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
-      if ((e.metaKey || e.ctrlKey) && (e.key === "z" || e.key === "Z")) {
-        e.preventDefault();
-        if (e.shiftKey) redo();
-        else undo();
-        return;
-      }
-      const step = e.shiftKey ? 0.08 : 0.02;
-      switch (e.key) {
-        case "ArrowLeft":
-          e.preventDefault();
-          apply({ panX: clamp(edit.panX + step, -1, 1) });
-          break;
-        case "ArrowRight":
-          e.preventDefault();
-          apply({ panX: clamp(edit.panX - step, -1, 1) });
-          break;
-        case "ArrowUp":
-          e.preventDefault();
-          apply({ panY: clamp(edit.panY - step, -1, 1) });
-          break;
-        case "ArrowDown":
-          e.preventDefault();
-          apply({ panY: clamp(edit.panY + step, -1, 1) });
-          break;
-        case "+":
-        case "=":
-          apply({ zoom: clamp(edit.zoom * 1.08, 1, 3) });
-          break;
-        case "-":
-        case "_":
-          apply({ zoom: clamp(edit.zoom / 1.08, 1, 3) });
-          break;
-        case "r":
-        case "R":
-          apply({ rotate: (((edit.rotate + 90) % 360) as EditState["rotate"]) });
-          break;
-      }
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [edit]);
-
-  /* ── actions ── */
 
   async function refresh(): Promise<void> {
     const res = await fetch("/api/characters", { cache: "no-store" });
@@ -509,50 +210,27 @@ function Studio() {
     }
   }
 
-  async function upload(file: File) {
-    if (!card) return;
-    setBusy(true);
-    try {
-      const form = new FormData();
-      form.append("image", file);
-      const res = await fetch(`/api/cards/${card.card_id}/upload`, { method: "POST", body: form });
-      if (!res.ok) {
-        const { error } = await res.json().catch(() => ({ error: "Upload failed" }));
-        toast.error(error);
-        return;
-      }
-      past.current.push({ ...edit });
-      future.current = [];
-      setLastCommitted({ ...DEFAULT_EDIT });
-      setEdit({ ...DEFAULT_EDIT });
-      refreshUndoFlags();
-      toast.success("Artwork replaced — edits reset");
-      await refresh();
-    } finally {
-      setBusy(false);
-    }
-  }
-
   async function publish(force: boolean) {
     if (!card) return;
     setBusy(true);
     try {
-      const artRes = await fetch(artUrlOf(card.card_id));
+      // the working image (edited if saved, raw otherwise) is what bakes
+      const artSrc = `${workingArtUrl(card)}${card.edited_image ? "" : ""}`;
+      const artRes = await fetch(artSrc);
       if (!artRes.ok) {
         toast.error("Upload artwork before publishing");
         return;
       }
       const imageHash = await sha256Hex(await artRes.arrayBuffer());
 
-      // one publish ⇢ all four card types (Common → Legendary)
+      // one publish ⇢ all four card types
       const publishId = crypto.randomUUID();
+      const cacheFreeSrc = `${artSrc}&t=${Date.now()}`;
       for (const edition of EDITIONS) {
-        const blob = await bakeEdition(
-          `${artUrlOf(card.card_id)}?v=${card.image_hash ?? Date.now()}`,
-          { area: card.area, variant: card.variant },
-          { label: edition.label, accent: edition.accent },
-          edit
-        );
+        const blob = await bakeEdition(cacheFreeSrc, { area: card.area, variant: card.variant }, {
+          label: edition.label,
+          accent: edition.accent,
+        });
         const dataUrl = await blobToDataUrl(blob);
         const res = await fetch(`/api/cards/${card.card_id}/publish`, {
           method: "POST",
@@ -574,7 +252,12 @@ function Studio() {
       const res = await fetch(`/api/cards/${card.card_id}/publish/finalize`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ publish_id: publishId, image_hash: imageHash, edit, force }),
+        body: JSON.stringify({
+          publish_id: publishId,
+          image_hash: imageHash,
+          edit_hash: card.edit_hash ?? undefined,
+          force,
+        }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -601,7 +284,7 @@ function Studio() {
         toast.error("Reopen failed");
         return;
       }
-      toast.success("Card reopened — persistent edits on");
+      toast.success("Card reopened");
       await refresh();
     } finally {
       setBusy(false);
@@ -619,20 +302,21 @@ function Studio() {
     setRevisions(data.revisions);
   }
 
-  function restoreRev(rev: RevisionRow) {
-    const restored = normalizeEdit(rev.edit);
-    past.current.push({ ...edit });
-    future.current = [];
-    setLastCommitted(restored);
-    refreshUndoFlags();
-    setEdit(restored);
-    void persistEdit(restored);
-    toast.success(`Restored edits of ${rev.rev_id.slice(0, 12)}…`);
+  function useRevisionAsSource(rev: RevisionRow) {
+    const url = `/api/cards/${cardId}/revisions/${rev.rev_id}/${rev.tiers[0] ?? "Common"}`;
+    setEditorSource(url);
+    setSourceLabel(`revision ${rev.rev_id.slice(0, 10)}…`);
+    toast.success("Revision loaded as editor base — save to make it the working image");
+  }
+
+  function resetToRaw() {
+    if (!card) return;
+    setEditorSource(`${rawArtUrl(card.card_id)}?v=${card.image_hash ?? Date.now()}`);
+    setSourceLabel("raw artwork");
   }
 
   const isDraft = card?.status === "draft";
-  const allNeutral =
-    card !== null && JSON.stringify(normalizeEdit(edit)) === JSON.stringify(DEFAULT_EDIT);
+  const editionMeta = EDITIONS.find((e) => e.id === card?.edition) ?? EDITIONS[0];
 
   if (!card) {
     return (
@@ -644,6 +328,8 @@ function Studio() {
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-background text-foreground">
+      <style>{editorShellStyles}</style>
+
       {/* header */}
       <header className="flex items-center gap-3 border-b border-border px-4 py-2.5">
         <Link
@@ -665,149 +351,69 @@ function Studio() {
         >
           {card.status}
         </span>
-        {card.rev_id && (
-          <code className="hidden text-[10px] text-muted-foreground/70 xl:inline">{card.rev_id}</code>
+        <span className="text-[10px] text-muted-foreground/60">editing: {sourceLabel}</span>
+        <Button size="sm" variant="ghost" isDisabled={busy} onPress={resetToRaw}>
+          Edit raw art
+        </Button>
+        {card.status === "published" && (
+          <Button size="sm" variant="danger-soft" isDisabled={busy} onPress={() => void reopen()}>
+            Reopen
+          </Button>
         )}
-        <span className="text-[10px] text-muted-foreground/60">
-          {saveState === "saving" ? "saving…" : saveState === "saved" ? "edits saved" : ""}
-        </span>
-        <div className="ml-auto flex items-center gap-1.5">
-          <Button size="sm" variant="ghost" isDisabled={!canUndo || busy} onPress={undo}>
-            ↶
+        <Button size="sm" variant="primary" isDisabled={busy || !card.image}
+          onPress={() => void publish(false)}>
+          Publish · 4 types
+        </Button>
+        {card.rev_id && (
+          <Button size="sm" variant="danger" isDisabled={busy || !card.image}
+            onPress={() => void publish(true)}>
+            Hard overwrite
           </Button>
-          <Button size="sm" variant="ghost" isDisabled={!canRedo || busy} onPress={redo}>
-            ↷
-          </Button>
-          <Button size="sm" variant="ghost" isDisabled={allNeutral || busy}
-            onPress={() => apply({ ...DEFAULT_EDIT } as EditPatch)}>
-            Reset
-          </Button>
-          <Button size="sm" variant="outline" isDisabled={busy}
-            onPress={() => fileRef.current?.click()}>
-            {card.image ? "Replace art" : "Upload art"}
-          </Button>
-          <input
-            ref={fileRef}
-            type="file"
-            accept="image/*"
-            className="hidden"
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (file) void upload(file);
-              e.target.value = "";
-            }}
-          />
-          {card.status === "published" && (
-            <Button size="sm" variant="danger-soft" isDisabled={busy} onPress={() => void reopen()}>
-              Reopen
-            </Button>
-          )}
-          <Button size="sm" variant="primary" isDisabled={busy || !card.image}
-            onPress={() => void publish(false)}>
-            Publish · 4 types
-          </Button>
-          {card.rev_id && (
-            <Button size="sm" variant="danger" isDisabled={busy || !card.image}
-              onPress={() => void publish(true)}>
-              Hard overwrite
-            </Button>
-          )}
-        </div>
+        )}
       </header>
 
       <div className="flex min-h-0 flex-1">
-        {/* left rail — tools */}
-        <aside className="w-64 shrink-0 space-y-3 overflow-y-auto border-r border-border p-3">
-          <Panel title="Presets">
-            <div className="grid grid-cols-2 gap-1.5">
-              {PRESETS.map((p) => (
-                <button
-                  key={p.id}
-                  disabled={busy || !card.image}
-                  onClick={() => apply(p.edits)}
-                  className="rounded-md border border-border bg-background px-2 py-1.5 text-[11px] font-semibold hover:bg-muted disabled:opacity-40"
-                >
-                  {p.label}
-                </button>
-              ))}
-            </div>
-          </Panel>
-
-          <Panel title="Transform">
-            <SliderRow
-              label="Zoom" value={edit.zoom} min={1} max={3} step={0.01} neutral={1}
-              suffix="×" disabled={busy || !card.image}
-              onInput={(zoom) => apply({ zoom })}
+        {/* editor */}
+        <main
+          className={`min-w-0 flex-1 ${editorSource ? "" : "flex items-center justify-center bg-muted/30"}`}
+        >
+          {editorSource ? (
+            <FilerobotImageEditor
+              key={editorSource}
+              source={editorSource}
+              defaultSavedImageName={card.card_id}
+              defaultSavedImageType="png"
+              defaultSavedImageQuality={0.92}
+              savingPixelRatio={1}
+              previewPixelRatio={typeof window !== "undefined" ? Math.min(2, window.devicePixelRatio || 1) : 1}
+              closeAfterSave={false}
+              disableSaveIfNoChanges={false}
+              useBackendTranslations={false}
+              onBeforeSave={() => false}
+              defaultTabId={TABS.ADJUST}
+              tabsIds={[TABS.ADJUST, TABS.FILTERS, TABS.ANNOTATE, TABS.RESIZE]}
+              onSave={async (saved) => {
+                const hash = await persistEdited(saved as never);
+                if (hash !== null) {
+                  await refresh();
+                  setEditorSource(`${rawArtUrl(cardId)}?edited=1&v=${hash}`);
+                  setSourceLabel("saved working image");
+                }
+              }}
             />
-            <div className="grid grid-cols-4 gap-1.5">
-              <button className={turnBtn} disabled={busy || !card.image}
-                onClick={() => apply({ rotate: (((edit.rotate + 270) % 360) as EditState["rotate"]) })}
-                title="Rotate left">↺</button>
-              <button className={turnBtn} disabled={busy || !card.image}
-                onClick={() => apply({ rotate: (((edit.rotate + 90) % 360) as EditState["rotate"]) })}
-                title="Rotate right (R)">↻</button>
-              <button className={`${turnBtn} ${edit.flipH ? "text-foreground" : ""}`} disabled={busy || !card.image}
-                onClick={() => apply({ flipH: !edit.flipH })} title="Flip horizontal">⇔</button>
-              <button className={`${turnBtn} ${edit.flipV ? "text-foreground" : ""}`} disabled={busy || !card.image}
-                onClick={() => apply({ flipV: !edit.flipV })} title="Flip vertical">⇕</button>
-            </div>
-            <p className="text-[10px] leading-4 text-muted-foreground/60">
-              Drag canvas to pan · wheel to zoom · arrows to nudge · R rotates
-            </p>
-          </Panel>
-
-          <Panel title="Light">
-            <SliderRow label="Brightness" value={edit.brightness} min={0.4} max={1.8} step={0.01}
-              neutral={1} disabled={busy || !card.image} onInput={(brightness) => apply({ brightness })} />
-            <SliderRow label="Contrast" value={edit.contrast} min={0.4} max={1.8} step={0.01}
-              neutral={1} disabled={busy || !card.image} onInput={(contrast) => apply({ contrast })} />
-          </Panel>
-
-          <Panel title="Color">
-            <SliderRow label="Saturation" value={edit.saturation} min={0} max={2} step={0.01}
-              neutral={1} disabled={busy || !card.image} onInput={(saturation) => apply({ saturation })} />
-            <SliderRow label="Hue" value={edit.hue} min={-180} max={180} step={1} suffix="°"
-              neutral={0} disabled={busy || !card.image} onInput={(hue) => apply({ hue })} />
-          </Panel>
-
-          <Panel title="Effects">
-            <SliderRow label="Blur" value={edit.blur} min={0} max={14} step={0.5} suffix="px"
-              neutral={0} disabled={busy || !card.image} onInput={(blur) => apply({ blur })} />
-            <SliderRow label="Grayscale" value={edit.grayscale} min={0} max={1} step={0.01}
-              neutral={0} disabled={busy || !card.image} onInput={(grayscale) => apply({ grayscale })} />
-            <SliderRow label="Sepia" value={edit.sepia} min={0} max={1} step={0.01}
-              neutral={0} disabled={busy || !card.image} onInput={(sepia) => apply({ sepia })} />
-            <SliderRow label="Vignette" value={edit.vignette} min={0} max={1} step={0.01}
-              neutral={0} disabled={busy || !card.image} onInput={(vignette) => apply({ vignette })} />
-          </Panel>
-        </aside>
-
-        {/* stage */}
-        <main className="flex min-w-0 flex-1 items-center justify-center overflow-hidden bg-muted/30 p-6">
-          {card.image ? (
-            <div
-              className="mx-auto"
-              style={{ height: "86vh", aspectRatio: `${CARD_WIDTH} / ${CARD_HEIGHT}`, maxWidth: "100%" }}
-            >
-              <canvas
-                ref={stageRef}
-                width={CARD_WIDTH}
-                height={CARD_HEIGHT}
-                onPointerDown={onPointerDown}
-                className="h-full w-full rounded-lg border border-border shadow-2xl"
-                style={{ cursor: edit.zoom > 1 ? "grab" : "default" }}
-              />
-            </div>
           ) : (
             <div className="max-w-xs rounded-xl border border-border bg-card p-6 text-center text-sm text-muted-foreground">
-              No artwork yet — upload art to open the editor.
+              No artwork yet — upload art on the Board to open the editor.
             </div>
           )}
         </main>
 
-        {/* right rail — card + types + history */}
+        {/* right rail */}
         <aside className="flex w-80 shrink-0 flex-col gap-3 overflow-y-auto border-l border-border p-3">
-          <Panel title="Card">
+          <div className="space-y-3 rounded-xl border border-border bg-card/60 p-3.5">
+            <p className="px-0.5 text-[10px] font-bold uppercase tracking-widest text-muted-foreground/70">
+              Card
+            </p>
             <div className="grid grid-cols-3 gap-2">
               <Field label="Area">
                 <SimpleSelect
@@ -838,24 +444,41 @@ function Studio() {
             </div>
             {!isDraft && (
               <p className="text-[10px] text-muted-foreground/60">
-                Published card — reopen to edit fields. Photo edits are always live
-                and become official on publish.
+                Published card — reopen to edit fields. Photo edits are always
+                allowed and become the next revision on publish.
               </p>
             )}
-          </Panel>
+          </div>
 
-          <Panel title="Card types (one publish bakes all)">
+          {/* live mini-bakes of each type from the working image + the bar */}
+          <div className="space-y-2 rounded-xl border border-border bg-card/60 p-3.5">
+            <p className="px-0.5 text-[10px] font-bold uppercase tracking-widest text-muted-foreground/70">
+              Card types (one publish bakes all)
+            </p>
             <div className="grid grid-cols-4 gap-2">
-              {EDITIONS.map((edition, i) => (
+              {EDITIONS.map((edition) => (
                 <div key={edition.id} className="space-y-1 text-center">
-                  <canvas
-                    ref={(el) => {
-                      miniRefs.current[i] = el;
-                    }}
-                    width={140}
-                    height={196}
-                    className="w-full rounded border border-border bg-muted/40"
-                  />
+                  <div
+                    className="relative overflow-hidden rounded border border-border bg-muted/40"
+                    style={{ aspectRatio: `${CARD_WIDTH} / ${CARD_HEIGHT}` }}
+                  >
+                    {card.image && (
+                      <>
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={`${workingArtUrl(card)}&mw=280`}
+                          alt=""
+                          className="absolute inset-0 h-full w-full object-cover"
+                        />
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={barDataUri(card.area, card.variant, edition.label, edition.accent)}
+                          alt=""
+                          className="absolute inset-0 h-full w-full"
+                        />
+                      </>
+                    )}
+                  </div>
                   <span
                     className="block text-[9px] font-bold uppercase tracking-wider"
                     style={{ color: edition.accent }}
@@ -865,9 +488,17 @@ function Studio() {
                 </div>
               ))}
             </div>
-          </Panel>
+            <p className="text-[10px] text-muted-foreground/60">
+              Previews reflect your last saved working image plus the imposed bar
+              ({editionMeta.label} style is the card's default badge).
+            </p>
+          </div>
 
-          <Panel title="Revision history">
+          {/* history */}
+          <div className="space-y-2 rounded-xl border border-border bg-card/60 p-3.5">
+            <p className="px-0.5 text-[10px] font-bold uppercase tracking-widest text-muted-foreground/70">
+              Revision history
+            </p>
             {!card.rev_id && revisions === null && (
               <p className="text-[11px] text-muted-foreground">No revisions yet.</p>
             )}
@@ -877,10 +508,8 @@ function Studio() {
               </Button>
             )}
             {revisions !== null && (
-              <div className="space-y-2">
-                {revisions.length === 0 && (
-                  <p className="text-[11px] text-muted-foreground">No revisions.</p>
-                )}
+              <div className={revisions.length === 0 ? "text-[11px] text-muted-foreground" : "space-y-2"}>
+                {revisions.length === 0 && <p>No revisions.</p>}
                 {revisions.map((rev) => (
                   <div key={rev.rev_id} className="rounded-lg border border-border bg-background/60 p-2">
                     <div className="flex items-center gap-2">
@@ -900,22 +529,38 @@ function Studio() {
                           className="h-9 w-[25px] rounded border border-border bg-muted object-cover"
                         />
                       ))}
-                      {rev.edit !== null && (
-                        <button
-                          className="ml-auto rounded border border-border px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-muted-foreground hover:bg-muted hover:text-foreground"
-                          onClick={() => restoreRev(rev)}
-                        >
-                          Apply edits
-                        </button>
-                      )}
+                      <button
+                        className="ml-auto rounded border border-border px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-muted-foreground hover:bg-muted hover:text-foreground"
+                        onClick={() => useRevisionAsSource(rev)}
+                      >
+                        Use as base
+                      </button>
                     </div>
                   </div>
                 ))}
               </div>
             )}
-          </Panel>
+          </div>
         </aside>
       </div>
     </div>
   );
+}
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <label className="flex min-w-0 flex-col gap-1 text-[10px] font-bold uppercase tracking-widest text-muted-foreground/70">
+      <span className="px-0.5">{label}</span>
+      {children}
+    </label>
+  );
+}
+
+async function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error("blob read failed"));
+    reader.readAsDataURL(blob);
+  });
 }
