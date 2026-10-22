@@ -66,7 +66,7 @@ function AssetExplorer() {
   );
 
   useEffect(() => {
-    void load("/");
+    void load("");
   }, [load]);
 
   function enter(prefix: string) {
@@ -88,7 +88,7 @@ function AssetExplorer() {
         {/* breadcrumb */}
         <nav className="flex min-w-0 flex-wrap items-center gap-1 text-xs text-muted-foreground">
           <button
-            onClick={() => enter("/")}
+            onClick={() => enter("")}
             className={`rounded px-1.5 py-0.5 font-semibold hover:bg-muted ${crumbs.length === 0 ? "text-foreground" : "hover:text-foreground"}`}
           >
             bucket
@@ -118,7 +118,7 @@ function AssetExplorer() {
           className="ml-auto w-52 rounded-lg border border-border bg-background px-3 py-1.5 text-xs outline-none focus:border-foreground/30"
         />
         <button
-          onClick={() => selected && enter(dir?.prefix ?? "/")}
+          onClick={() => void load(dir?.prefix ?? "")}
           className="rounded-md border border-border px-2.5 py-1.5 text-xs font-semibold hover:bg-muted"
         >
           Refresh
