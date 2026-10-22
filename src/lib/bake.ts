@@ -3,10 +3,10 @@ import { CARD_HEIGHT, CARD_WIDTH, barOverlaySvg, BAR_SPEC_VERSION } from "@/lib/
 /**
  * Client-side bake — the designer's browser is the render farm.
  *
- * The published contract: the portal preview and the baked artifact are
- * produced by the same drawImage pipeline, so "what the designer saw is what
- * the bot mints" holds literally. The rendering environment (browser/engine)
- * is reported at publish time and becomes part of the revision fingerprint.
+ * The published contract: the portal's live preview canvas and the baked
+ * artifact are produced by the same drawImage pipeline, so "what the designer
+ * saw is what the bot mints" holds literally. The rendering environment
+ * (browser/engine) and the edit state become part of the revision fingerprint.
  */
 
 export interface EditionSpec {
@@ -17,6 +17,44 @@ export interface EditionSpec {
 export interface BakeBar {
   area: string;
   variant: string;
+}
+
+/** Live photo-editor state — every field is part of the revision fingerprint. */
+export interface EditState {
+  zoom: number; // 1 = cover fit, >1 zoomed in
+  panX: number; // normalized offsets (-0.5..0.5 of overflow), relative to overflow
+  panY: number;
+  brightness: number; // 0.5..1.5 (1 = neutral)
+  contrast: number; // 0.5..1.5
+  saturation: number; // 0..2
+}
+
+export const DEFAULT_EDIT: EditState = {
+  zoom: 1,
+  panX: 0,
+  panY: 0,
+  brightness: 1,
+  contrast: 1,
+  saturation: 1,
+};
+
+export function editIsNeutral(edit: EditState): boolean {
+  return (
+    Math.abs(edit.zoom - 1) < 1e-3 &&
+    Math.abs(edit.panX) < 1e-3 &&
+    Math.abs(edit.panY) < 1e-3 &&
+    Math.abs(edit.brightness - 1) < 1e-3 &&
+    Math.abs(edit.contrast - 1) < 1e-3 &&
+    Math.abs(edit.saturation - 1) < 1e-3
+  );
+}
+
+export function filterString(edit: EditState): string {
+  return [
+    `brightness(${edit.brightness})`,
+    `contrast(${edit.contrast})`,
+    `saturate(${edit.saturation})`,
+  ].join(" ");
 }
 
 async function loadImageFromUrl(url: string): Promise<HTMLImageElement> {
@@ -33,15 +71,28 @@ async function loadImageFromUrl(url: string): Promise<HTMLImageElement> {
   return img;
 }
 
-/** Center-cover: scale art so it fills 750×1050, cropping the overflow. */
-function drawCover(
+/**
+ * Draw art into ctx with cover-crop + live edits (zoom/pan/filters).
+ * Shared by the interactive preview and the final bake — identical pixels.
+ */
+export function drawEditedArt(
   ctx: CanvasRenderingContext2D,
-  img: HTMLImageElement
+  img: HTMLImageElement | ImageBitmap,
+  edit: EditState = DEFAULT_EDIT
 ): void {
-  const scale = Math.max(CARD_WIDTH / img.naturalWidth, CARD_HEIGHT / img.naturalHeight);
-  const w = img.naturalWidth * scale;
-  const h = img.naturalHeight * scale;
-  ctx.drawImage(img, (CARD_WIDTH - w) / 2, (CARD_HEIGHT - h) / 2, w, h);
+  const base = Math.max(CARD_WIDTH / img.width, CARD_HEIGHT / img.height);
+  const scale = base * Math.max(1, edit.zoom);
+  const w = img.width * scale;
+  const h = img.height * scale;
+  // pan travels only within the overflow, so the card never shows gutters
+  const maxX = Math.max(0, (w - CARD_WIDTH) / 2) * 2;
+  const maxY = Math.max(0, (h - CARD_HEIGHT) / 2) * 2;
+  const x = (CARD_WIDTH - w) / 2 + edit.panX * maxX * (w > CARD_WIDTH ? 0.5 : 0);
+  const y = (CARD_HEIGHT - h) / 2 - edit.panY * maxY * (h > CARD_HEIGHT ? 0.5 : 0);
+  ctx.save();
+  ctx.filter = filterString(edit);
+  ctx.drawImage(img, x, y, w, h);
+  ctx.restore();
 }
 
 /** sha256 hex of raw bytes (crypto.subtle — same in Node and browser). */
@@ -61,11 +112,12 @@ function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
   });
 }
 
-/** Bake ONE edition tier: art + imposed bar → PNG blob. */
+/** Bake ONE edition tier: edited art + imposed bar → PNG blob. */
 export async function bakeEdition(
   artUrl: string,
   bar: BakeBar,
-  edition: EditionSpec
+  edition: EditionSpec,
+  edit: EditState = DEFAULT_EDIT
 ): Promise<Blob> {
   const artImg = await loadImageFromUrl(artUrl);
 
@@ -75,7 +127,7 @@ export async function bakeEdition(
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("canvas 2d unavailable");
 
-  ctx.drawImage(artImg, 0, 0, CARD_WIDTH, CARD_HEIGHT);
+  drawEditedArt(ctx, artImg, edit);
 
   const overlay = await loadImageFromUrl(
     `data:image/svg+xml;charset=utf-8,${encodeURIComponent(

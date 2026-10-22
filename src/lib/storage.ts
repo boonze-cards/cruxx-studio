@@ -36,9 +36,10 @@ export async function putObject(
   contentType = "application/octet-stream"
 ): Promise<void> {
   const body = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const uploadBody = body as unknown as BodyInit;
   const res = await s3().fetch(url(key), {
     method: "PUT",
-    body,
+    body: uploadBody,
     headers: {
       "content-type": contentType,
       "content-length": String(body.byteLength),

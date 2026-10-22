@@ -8,6 +8,7 @@ import { resolveEdition } from "@/lib/editions";
  * GET/POST /api/create/card — serve ONE baked card artifact.
  *
  *   ?character=dua-lipa            → character's latest published card
+ *   &variant=Neon                  → specific variant card (default: latest)
  *   &edition=Rare                  → tier of that revision (default Common)
  *   &format=base64                 → JSON {image_base64,…} instead of raw PNG
  *
@@ -15,13 +16,21 @@ import { resolveEdition } from "@/lib/editions";
  * response caching is generous — edge caches make this a CDN-class route.
  */
 
-async function latestPublishedCard(characterId: string) {
-  const rows = await sql`
-    SELECT card_id, character_id, area, variant, edition, rev_id
-    FROM cards
-    WHERE character_id = ${characterId} AND status = 'published' AND rev_id IS NOT NULL
-    ORDER BY updated_at DESC
-    LIMIT 1`;
+async function latestPublishedCard(characterId: string, variant: string | null) {
+  const rows = variant
+    ? await sql`
+        SELECT card_id, character_id, area, variant, edition, rev_id
+        FROM cards
+        WHERE character_id = ${characterId} AND variant = ${variant}
+          AND status = 'published' AND rev_id IS NOT NULL
+        ORDER BY updated_at DESC
+        LIMIT 1`
+    : await sql`
+        SELECT card_id, character_id, area, variant, edition, rev_id
+        FROM cards
+        WHERE character_id = ${characterId} AND status = 'published' AND rev_id IS NOT NULL
+        ORDER BY updated_at DESC
+        LIMIT 1`;
   return rows[0] ?? null;
 }
 
@@ -54,6 +63,7 @@ export async function POST(request: Request) {
 async function handle(request: Request) {
   const url = new URL(request.url);
   const character = url.searchParams.get("character")?.trim() ?? "";
+  const variantParam = url.searchParams.get("variant")?.trim() ?? "";
   const edition = resolveEdition(url.searchParams.get("edition"));
   const wantBase64 = url.searchParams.get("format") === "base64";
 
@@ -65,7 +75,7 @@ async function handle(request: Request) {
   }
 
   await ensureDb();
-  const card = await latestPublishedCard(character);
+  const card = await latestPublishedCard(character, variantParam || null);
   if (!card) {
     return NextResponse.json(
       { error: `No published card for character: ${character}` },

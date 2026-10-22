@@ -96,6 +96,19 @@ metadata in the response doubles as a cheap health dashboard.
 curl -H "Authorization: Bearer cx_…" \
   "https://<host>/api/create/card?character=dua-lipa&edition=Rare"
 
+# a character may hold several variant cards ("Base", "Neon", …);
+# address one specifically — omit ?variant= for the latest publish
+curl -H "Authorization: Bearer cx_…" \
+  "https://<host>/api/create/card?character=dua-lipa&variant=Neon&edition=Legendary"
+
 curl -H "Authorization: Bearer cx_…" \
   "https://<host>/api/create/drop?characters=max-verstappen,dua-lipa,mbappe"
 ```
+
+## Admin-only surfaces (cookie session)
+
+| Route | Purpose |
+|---|---|
+| `POST /api/cards` | Open a new draft variant card for a character `{character_id, variant?, area?}` |
+| `GET /api/cards/<card_id>/revisions` | Revision history of one card |
+| `GET /api/cards/<card_id>/revisions/<rev_id>/<tier>` | Serve one baked historical artifact |

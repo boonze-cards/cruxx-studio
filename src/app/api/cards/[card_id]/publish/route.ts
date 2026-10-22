@@ -62,6 +62,7 @@ export async function POST(
     dataUrl?: string;
     image_hash?: string;
     force?: boolean;
+    edit?: Record<string, unknown>;
   };
   try {
     body = await request.json();
@@ -121,16 +122,26 @@ export async function POST(
     decoded.set(edition.id, piece.bytes);
   }
 
+  const cardRow = cardRows[0] as unknown as {
+    card_id: string;
+    character_id: string;
+    area: string;
+    variant: string;
+    edition: string;
+    image: string;
+  };
+
   return finalizeRevision({
     request,
     engine,
     imageHash,
-    card,
+    card: cardRow,
     tierContents: [...decoded.entries()].map(([tier, bytes]) => ({
       tier,
       bytes,
       hash: sha256HexBytes(bytes),
     })),
+    edit: body.edit,
     force: body.force === true,
   });
 }
@@ -153,9 +164,11 @@ export async function finalizeRevision(opts: {
     image: string;
   };
   tierContents: Array<{ tier: string; bytes: Uint8Array; hash: string }>;
+  /** live photo-editor state (zoom/pan/filters) — part of the fingerprint */
+  edit?: Record<string, unknown>;
   force: boolean;
 }): Promise<NextResponse> {
-  const { engine, imageHash, card, tierContents, force } = opts;
+  const { engine, imageHash, card, tierContents, edit, force } = opts;
 
   const inputs: Record<string, unknown> = {
     schema_version: SCHEMA_VERSION,
@@ -168,6 +181,7 @@ export async function finalizeRevision(opts: {
     image_key: card.image,
     image_hash: imageHash,
     engine,
+    edit: edit ?? {},
     tiers: Object.fromEntries(tierContents.map(({ tier, hash }) => [tier, hash])),
   };
   const revId = `r_${sha256Text(canonicalize(inputs)).slice(0, 40)}`;
@@ -196,8 +210,8 @@ export async function finalizeRevision(opts: {
 
     await sql`
       INSERT INTO revisions (rev_id, card_id, schema_version, inputs, variants, engine)
-      VALUES (${revId}, ${card.card_id}, ${SCHEMA_VERSION}, ${inputs}::jsonb,
-              ${variants}::jsonb, ${engine})
+      VALUES (${revId}, ${card.card_id}, ${SCHEMA_VERSION}, ${sql.json(inputs as unknown as Parameters<typeof sql.json>[0])},
+              ${sql.json(variants)}, ${engine})
       ON CONFLICT (rev_id) DO NOTHING`;
 
     await sql`
