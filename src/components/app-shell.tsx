@@ -1,17 +1,15 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { Button, Input } from "@heroui/react";
+import { Button } from "@heroui/react";
+import { useRouter, usePathname } from "next/navigation";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { ToastProvider } from "@/components/toast";
-import { useRouter } from "next/navigation";
 
 /**
  * Cruxx Studio shell — sidebar sections:
- *   OPERATE      Dashboard · Registry
- *   CHARACTERS   live roster (Character folios)
+ *   OPERATE      Dashboard · Registry (character list)
  *   SYSTEM       Asset Directory · API Console
  */
 
@@ -29,10 +27,12 @@ const ICONS = {
   registry: "M4 6h16M4 12h16M4 18h10",
   assets: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z",
   console: "M4 5h16v14H4zM8 9l2 3-2 3M12 15h4",
-  folio: "M5 4h14v16H5zM8 8h8M8 12h8M8 16h5",
 };
 
-export type ShellSection = "dashboard" | "registry" | "folio" | "assets" | "console";
+export type ShellSection = "dashboard" | "registry" | "assets" | "console";
+
+/** pages where the Registry item counts as "current" */
+const REGISTRY_ACTIVE = /^\/(registry|character\/)/;
 
 export function AppShell({
   active,
@@ -44,10 +44,6 @@ export function AppShell({
   const router = useRouter();
   const pathname = usePathname();
   const [username, setUsername] = useState<string | null>(null);
-  const [characters, setCharacters] = useState<
-    Array<{ character_id: string; name: string; area: string }>
-  >([]);
-  const [filter, setFilter] = useState("");
 
   useEffect(() => {
     (async () => {
@@ -60,19 +56,8 @@ export function AppShell({
       } catch {
         /* signed-out shell still renders */
       }
-      try {
-        const res = await fetch("/api/characters", { cache: "no-store" });
-        if (res.ok) {
-          const data = (await res.json()) as {
-            characters: Array<{ character_id: string; name: string; area: string }>;
-          };
-          setCharacters(data.characters);
-        }
-      } catch {
-        /* roster refreshes on next navigation */
-      }
     })();
-  }, [pathname /* re-pull roster when moving between pages */]);
+  }, [pathname]);
 
   async function handleLogout() {
     await fetch("/api/auth/logout", { method: "POST" });
@@ -83,11 +68,16 @@ export function AppShell({
   const on = "bg-accent text-accent-foreground shadow-sm";
   const off = "text-muted-foreground hover:bg-muted/60 hover:text-foreground";
 
-  const shown = useMemo(() => {
-    const q = filter.trim().toLowerCase();
-    const sorted = [...characters].sort((a, b) => a.name.localeCompare(b.name));
-    return q ? sorted.filter((c) => c.name.toLowerCase().includes(q) || c.character_id.includes(q)) : sorted;
-  }, [characters, filter]);
+  /* a character folio page highlights Registry automatically */
+  const current =
+    !REGISTRY_ACTIVE.test(pathname) ? active : pathname.startsWith("/character") ? "registry" : active;
+
+  const items: Array<{ href: string; label: string; id: ShellSection; icon: string }> = [
+    { href: "/", label: "Dashboard", id: "dashboard", icon: ICONS.dashboard },
+    { href: "/registry", label: "Registry", id: "registry", icon: ICONS.registry },
+    { href: "/assets", label: "Asset Directory", id: "assets", icon: ICONS.assets },
+    { href: "/console", label: "API Console", id: "console", icon: ICONS.console },
+  ];
 
   return (
     <ToastProvider>
@@ -105,88 +95,28 @@ export function AppShell({
           </Link>
 
           <nav className="flex-1 space-y-4 overflow-y-auto px-2.5 py-3">
-            {/* OPERATE */}
             <div className="space-y-1">
               <p className="px-3 pb-1 text-[9px] font-bold uppercase tracking-[0.2em] text-muted-foreground/60">
                 Operate
               </p>
-              <Link href="/" className={`${base} ${active === "dashboard" ? on : off}`}>
-                <NavIcon d={ICONS.dashboard} />
-                <span className="min-w-0 flex-1 truncate text-[13px] font-semibold">Dashboard</span>
-              </Link>
-              <Link href="/registry" className={`${base} ${active === "registry" ? on : off}`}>
-                <NavIcon d={ICONS.registry} />
-                <span className="min-w-0 flex-1 truncate text-[13px] font-semibold">Registry</span>
-              </Link>
-            </div>
-
-            {/* CHARACTERS */}
-            <div className="space-y-1">
-              <div className="flex items-center justify-between px-3 pb-1">
-                <p className="text-[9px] font-bold uppercase tracking-[0.2em] text-muted-foreground/60">
-                  Characters
-                </p>
-                <span className="text-[9px] font-bold text-muted-foreground/50">
-                  {characters.length}
-                </span>
-              </div>
-              {characters.length > 4 && (
-                <Input
-                  aria-label="Filter characters"
-                  value={filter}
-                  onChange={(e) => setFilter(e.target.value)}
-                  placeholder="Filter…"
-                  className="mx-1 w-[calc(100%-0.5rem)]"
-                />
-              )}
-              {shown.map((c) => (
-                <Link
-                  key={c.character_id}
-                  href={`/character/${c.character_id}`}
-                  className={`${base} ${
-                    active === "folio" && pathname === `/character/${c.character_id}` ? on : off
-                  }`}
-                >
-                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-muted text-[10px] font-bold text-foreground">
-                    {c.name.charAt(0).toUpperCase()}
-                  </span>
-                  <span className="min-w-0 flex-1 truncate text-[13px] font-semibold">
-                    {c.name}
-                  </span>
-                  <span className="shrink-0 text-[9px] font-bold uppercase text-muted-foreground/50">
-                    {c.area.slice(0, 4)}
-                  </span>
+              {items.slice(0, 2).map((it) => (
+                <Link key={it.id} href={it.href} className={`${base} ${current === it.id ? on : off}`}>
+                  <NavIcon d={it.icon} />
+                  <span className="min-w-0 flex-1 truncate text-[13px] font-semibold">{it.label}</span>
                 </Link>
               ))}
-              {characters.length === 0 && (
-                <p className="px-3 py-1 text-[11px] text-muted-foreground/70">Roster loading…</p>
-              )}
-              <Link
-                href="/registry"
-                className={`${base} text-muted-foreground/60 hover:text-foreground`}
-              >
-                <NavIcon d="M12 5v14M5 12h14" />
-                <span className="truncate text-[12px] font-semibold">New character…</span>
-              </Link>
             </div>
 
-            {/* SYSTEM */}
             <div className="space-y-1">
               <p className="px-3 pb-1 text-[9px] font-bold uppercase tracking-[0.2em] text-muted-foreground/60">
                 System
               </p>
-              <Link href="/assets" className={`${base} ${active === "assets" ? on : off}`}>
-                <NavIcon d={ICONS.assets} />
-                <span className="min-w-0 flex-1 truncate text-[13px] font-semibold">
-                  Asset Directory
-                </span>
-              </Link>
-              <Link href="/console" className={`${base} ${active === "console" ? on : off}`}>
-                <NavIcon d={ICONS.console} />
-                <span className="min-w-0 flex-1 truncate text-[13px] font-semibold">
-                  API Console
-                </span>
-              </Link>
+              {items.slice(2).map((it) => (
+                <Link key={it.id} href={it.href} className={`${base} ${current === it.id ? on : off}`}>
+                  <NavIcon d={it.icon} />
+                  <span className="min-w-0 flex-1 truncate text-[13px] font-semibold">{it.label}</span>
+                </Link>
+              ))}
             </div>
           </nav>
 

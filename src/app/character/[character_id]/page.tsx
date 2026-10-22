@@ -5,7 +5,7 @@ export const metadata = { title: "Character folio — Cruxx" };
 
 export default function CharacterPage() {
   return (
-    <AppShell active="folio">
+    <AppShell active="registry">
       <PageHeader
         title="Character folio"
         subtitle="Every variant card, every revision, every artifact — and every destructive operation."
