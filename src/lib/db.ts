@@ -73,7 +73,36 @@ CREATE TABLE IF NOT EXISTS settings (
   value      JSONB NOT NULL,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Transient staging for tiered publishes (one artifact per request, so
+-- 4.5MB-infra-safe). Rows are deleted when the revision finalizes.
+CREATE TABLE IF NOT EXISTS publish_staging (
+  publish_id   TEXT NOT NULL,
+  card_id      TEXT NOT NULL,
+  tier         TEXT NOT NULL,
+  data         BYTEA NOT NULL,
+  content_hash TEXT NOT NULL,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (publish_id, tier)
+);
 `;
+
+/**
+ * Tolerant migration for databases that already carry an earlier hand-run
+ * version of the v1 schema (e.g. created from a chat-sql snippet): add any
+ * columns that didn't exist yet, leave everything else untouched.
+ */
+const MIGRATIONS = [
+  `ALTER TABLE cards ALTER COLUMN image DROP NOT NULL`,
+  `ALTER TABLE cards ADD COLUMN IF NOT EXISTS image TEXT`,
+  `ALTER TABLE cards ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'draft'`,
+  `ALTER TABLE cards ADD COLUMN IF NOT EXISTS rev_id TEXT`,
+  `ALTER TABLE cards ADD COLUMN IF NOT EXISTS image_hash TEXT`,
+  `ALTER TABLE cards ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT now()`,
+  `ALTER TABLE cards ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now()`,
+  `ALTER TABLE revisions ADD COLUMN IF NOT EXISTS schema_version INTEGER NOT NULL DEFAULT 1`,
+  `ALTER TABLE revisions ADD COLUMN IF NOT EXISTS engine TEXT NOT NULL DEFAULT 'unknown'`,
+];
 
 /* ────────────────────────── rows / helpers ────────────────────────── */
 
@@ -119,37 +148,65 @@ const SEED: Array<{
 
 async function seed(): Promise<void> {
   await sql.unsafe(SCHEMA);
+  for (const stmt of MIGRATIONS) {
+    await sql.unsafe(stmt).catch(() => undefined);
+  }
 
   const [{ count }] = await sql`SELECT count(*)::int AS count FROM characters`;
-  if (count > 0) return;
 
-  for (const c of SEED) {
-    await sql`
-      INSERT INTO characters (character_id, name, area)
-      VALUES (${c.character_id}, ${c.name}, ${c.area})
-      ON CONFLICT (character_id) DO NOTHING`;
-
-    await sql`
-      INSERT INTO cards (card_id, character_id, area, variant, edition)
-      VALUES (c_${c.character_id}, ${c.character_id}, ${c.area}, 'Base', 'Common')
-      ON CONFLICT (card_id) DO NOTHING`;
-
-    // Best-effort: attach the reference poster as the card's raw artwork so
-    // a fresh boot renders meaningfully. If the object store isn't reachable
-    // yet, the draft simply stays imageless until a designer uploads.
-    try {
-      const key = `art/c_${c.character_id}.seed.png`;
-      if (!(await objectExists(key))) {
-        const bytes = await readFile(path.join(process.cwd(), "seed-media", "posters", path.basename(c.poster)));
-        await putObject(key, bytes, "image/png");
-      }
-      await sql`
-        UPDATE cards SET image = ${key}, image_hash = NULL
-        WHERE card_id = ${`c_${c.character_id}`}
-          AND image IS NULL`;
-    } catch {
-      /* store unreachable → imageless draft */
+  if (count === 0) {
+    for (const c of SEED) {
+      await insertDraft(c.character_id, c.name, c.area);
     }
+  }
+
+  // Poster backfill runs every boot: seed drafts that missed their poster
+  // (store outage during cold boot) get attached as soon as the store is up.
+  for (const c of SEED) {
+    await attachPoster(c.character_id, c.poster);
+  }
+}
+
+async function insertDraft(
+  characterId: string,
+  name: string,
+  area: string
+): Promise<void> {
+  await sql`
+    INSERT INTO characters (character_id, name, area)
+    VALUES (${characterId}, ${name}, ${area})
+    ON CONFLICT (character_id) DO NOTHING`;
+  await sql`
+    INSERT INTO cards (card_id, character_id, area, variant, edition)
+    VALUES (${"c_" + characterId}, ${characterId}, ${area}, 'Base', 'Common')
+    ON CONFLICT (card_id) DO NOTHING`;
+}
+
+/** Attach the reference poster to an imageless seed draft (idempotent). */
+async function attachPoster(characterId: string, poster: string): Promise<void> {
+  try {
+    const existing = await sql`
+      SELECT image FROM cards
+      WHERE card_id = ${"c_" + characterId} AND status = 'draft'`;
+    if (existing.length === 0 || existing[0].image) return;
+
+    const key = `art/c_${characterId}.seed.png`;
+    if (!(await objectExists(key))) {
+      const bytes = await readFile(
+        path.join(process.cwd(), "seed-media", "posters", path.basename(poster))
+      );
+      await putObject(key, bytes, "image/png");
+    }
+    await sql`
+      UPDATE cards SET image = ${key}, image_hash = NULL
+      WHERE card_id = ${"c_" + characterId} AND image IS NULL`;
+  } catch (error) {
+    /* store unreachable or poster missing → stays imageless */
+    console.error(
+      "[seed] poster attach failed for",
+      characterId,
+      error instanceof Error ? error.message : error
+    );
   }
 }
 

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { sql, ensureDb, SCHEMA_VERSION } from "@/lib/db";
-import { putObject } from "@/lib/storage";
-import { sha256HexBytes, sha256Text } from "@/lib/hash";
+import { putObject, deleteObject } from "@/lib/storage";
+import { sha256HexBytes, sha256Text, canonicalize } from "@/lib/hash";
 import { EDITIONS } from "@/lib/editions";
 import { BAR_SPEC_VERSION } from "@/lib/cardSvg";
 import { SESSION_COOKIE, verifySessionToken } from "@/lib/auth";
@@ -9,12 +9,18 @@ import { SESSION_COOKIE, verifySessionToken } from "@/lib/auth";
 /**
  * POST /api/admin/cards/<id>/publish — persist a client-baked publish.
  *
- * The designer's browser sends every tier'sPNG (data-URL) plus the artwork
- * hash it used. The server derives rev_id = sha256(every render input incl.
- * tier content hashes + engine), writes each artifact write-once into the
- * object store under cards/<rev_id>/<Tier>.png, and appends the revision row.
- * Re-publishing identical inputs is a no-op; drift is impossible because the
- * hash inputs ARE the bytes.
+ * The designer's browser bakes every tier and sends PNGs; the server derives
+ * rev_id = sha256(every render input incl. tier content hashes + engine),
+ * writes each artifact write-once as cards/<rev_id>/<Tier>.png, appends the
+ * revision row and promotes the card. Identical inputs re-publish as a no-op;
+ * `force` hard-overwrites (prior revisions + artifacts wiped, no history).
+ *
+ * Two transports:
+ *   A) direct:  { tiers: { <Edition>: "data:image/png;base64,…" } }
+ *              (small assets / local use)
+ *   B) staged:  { publish_id, tier, dataUrl, image_hash? }
+ *              — one artifact per request; finish with /publish/finalize
+ *                so bodies stay under infrastructure size limits (4.5MB).
  */
 
 async function requireAdmin(request: Request): Promise<boolean> {
@@ -23,12 +29,22 @@ async function requireAdmin(request: Request): Promise<boolean> {
   return (await verifySessionToken(match?.[1] ?? null)) !== null;
 }
 
-interface PublishBody {
-  tiers?: Record<string, string>; // label → data:url
-  image_hash?: string;
-}
-
 const DATA_PREFIX = "data:image/png;base64,";
+
+function decodePngDataUrl(dataUrl: string): { bytes: Uint8Array } | { error: string } {
+  if (!dataUrl.startsWith(DATA_PREFIX)) {
+    return { error: "not a PNG data URL" };
+  }
+  try {
+    const bytes = Uint8Array.from(
+      Buffer.from(dataUrl.slice(DATA_PREFIX.length), "base64")
+    );
+    if (bytes.length === 0) return { error: "empty payload" };
+    return { bytes };
+  } catch {
+    return { error: "failed to decode" };
+  }
+}
 
 export async function POST(
   request: Request,
@@ -39,14 +55,19 @@ export async function POST(
   }
   const { card_id } = await params;
 
-  let body: PublishBody;
+  let body: {
+    tiers?: Record<string, string>;
+    publish_id?: string;
+    tier?: string;
+    dataUrl?: string;
+    image_hash?: string;
+    force?: boolean;
+  };
   try {
-    body = (await request.json()) as PublishBody;
+    body = await request.json();
   } catch {
     return NextResponse.json({ error: "Body must be JSON" }, { status: 400 });
   }
-
-  const engine = request.headers.get("user-agent") ?? "unknown";
 
   await ensureDb();
   const cardRows = await sql`
@@ -55,81 +76,145 @@ export async function POST(
   if (cardRows.length === 0) {
     return NextResponse.json({ error: "Card not found" }, { status: 404 });
   }
-  const card = cardRows[0];
-
-  if (!card.image) {
+  if (!cardRows[0].image) {
     return NextResponse.json({ error: "Card has no artwork" }, { status: 409 });
   }
+  const card = cardRows[0];
 
+  const engine = request.headers.get("user-agent") ?? "unknown";
+  const imageHash = body.image_hash ?? card.image_hash ?? "";
+
+  /* ── staged single-artifact mode ── */
+  if (body.publish_id && body.tier && body.dataUrl) {
+    const edition = EDITIONS.find((e) => e.id === body.tier);
+    if (!edition) {
+      return NextResponse.json({ error: `Unknown tier: ${body.tier}` }, { status: 400 });
+    }
+    const decoded = decodePngDataUrl(String(body.dataUrl));
+    if ("error" in decoded) {
+      return NextResponse.json({ error: `Tier ${body.tier}: ${decoded.error}` }, { status: 400 });
+    }
+    await sql`
+      INSERT INTO publish_staging (publish_id, card_id, tier, data, content_hash)
+      VALUES (${body.publish_id}, ${card_id}, ${edition.id}, ${Buffer.from(decoded.bytes)},
+              ${sha256HexBytes(decoded.bytes)})
+      ON CONFLICT (publish_id, tier) DO UPDATE
+        SET data = excluded.data, content_hash = excluded.content_hash, created_at = now()`;
+    return NextResponse.json({ staged: edition.id });
+  }
+
+  /* ── direct multi-tier mode ── */
   const tiersIn = body.tiers ?? {};
   const valid = EDITIONS.filter((e) => typeof tiersIn[e.id] === "string");
   if (valid.length === 0) {
     return NextResponse.json({ error: "No valid tier payloads" }, { status: 400 });
   }
-
-  // Decode + server-side hash every tier (content is authoritative, not trusts).
   const decoded = new Map<string, Uint8Array>();
   for (const edition of valid) {
-    const dataUrl = String(tiersIn[edition.id]);
-    if (!dataUrl.startsWith(DATA_PREFIX)) {
+    const piece = decodePngDataUrl(String(tiersIn[edition.id]));
+    if ("error" in piece) {
       return NextResponse.json(
-        { error: `Tier ${edition.id} is not a PNG data URL` },
+        { error: `Tier ${edition.id}: ${piece.error}` },
         { status: 400 }
       );
     }
-    let bytes: Uint8Array;
-    try {
-      bytes = Uint8Array.from(
-        atob(dataUrl.slice(DATA_PREFIX.length)),
-        (c) => c.charCodeAt(0)
-      );
-    } catch {
-      return NextResponse.json(
-        { error: `Tier ${edition.id} failed to decode` },
-        { status: 400 }
-      );
-    }
-    decoded.set(edition.id, bytes);
+    decoded.set(edition.id, piece.bytes);
   }
 
-  // 1. Fingerprint: every input of the render, deterministically ordered.
+  return finalizeRevision({
+    request,
+    engine,
+    imageHash,
+    card,
+    tierContents: [...decoded.entries()].map(([tier, bytes]) => ({
+      tier,
+      bytes,
+      hash: sha256HexBytes(bytes),
+    })),
+    force: body.force === true,
+  });
+}
+
+/**
+ * Shared finalize: fingerprint → optional force-wipe → write-once artifacts
+ * → revision row → card promotion. Also used by /publish/finalize with
+ * tiers recovered from publish_staging.
+ */
+export async function finalizeRevision(opts: {
+  request?: Request;
+  engine: string;
+  imageHash: string;
+  card: {
+    card_id: string;
+    character_id: string;
+    area: string;
+    variant: string;
+    edition: string;
+    image: string;
+  };
+  tierContents: Array<{ tier: string; bytes: Uint8Array; hash: string }>;
+  force: boolean;
+}): Promise<NextResponse> {
+  const { engine, imageHash, card, tierContents, force } = opts;
+
   const inputs: Record<string, unknown> = {
     schema_version: SCHEMA_VERSION,
     bar_spec: BAR_SPEC_VERSION,
-    card_id, // (not part of visual output but keeps ids distinct per card)
+    card_id: card.card_id,
     character_id: card.character_id,
     area: card.area,
     variant: card.variant,
     default_edition: card.edition,
     image_key: card.image,
-    image_hash: body.image_hash ?? card.image_hash ?? "",
+    image_hash: imageHash,
     engine,
-    tiers: Object.fromEntries(
-      valid.map((e) => [e.id, sha256HexBytes(decoded.get(e.id) as Uint8Array)])
-    ),
+    tiers: Object.fromEntries(tierContents.map(({ tier, hash }) => [tier, hash])),
   };
-  const canonical = JSON.stringify(inputs, Object.keys(inputs).sort());
-  const revId = `r_${sha256Text(canonical).slice(0, 40)}`;
-
-  // 2. Immutable artifacts — write-once under cards/<rev_id>/.
+  const revId = `r_${sha256Text(canonicalize(inputs)).slice(0, 40)}`;
+  const wrote: Array<{ key: string; bytes: Uint8Array }> = [];
   const variants: Record<string, string> = {};
-  for (const edition of valid) {
-    const key = `cards/${revId}/${edition.id}.png`;
-    await putObject(key, decoded.get(edition.id) as Uint8Array, "image/png");
-    variants[edition.id] = key;
+
+  try {
+    if (force) {
+      const prior = await sql`
+        SELECT rev_id, variants FROM revisions WHERE card_id = ${card.card_id}`;
+      for (const row of prior) {
+        const priorVariants = (row.variants ?? {}) as Record<string, string>;
+        for (const key of Object.values(priorVariants)) {
+          await deleteObject(key).catch(() => undefined);
+        }
+      }
+      await sql`DELETE FROM revisions WHERE card_id = ${card.card_id}`;
+    }
+
+    for (const { tier, bytes } of tierContents) {
+      const key = `cards/${revId}/${tier}.png`;
+      await putObject(key, bytes, "image/png");
+      wrote.push({ key, bytes });
+      variants[tier] = key;
+    }
+
+    await sql`
+      INSERT INTO revisions (rev_id, card_id, schema_version, inputs, variants, engine)
+      VALUES (${revId}, ${card.card_id}, ${SCHEMA_VERSION}, ${inputs}::jsonb,
+              ${variants}::jsonb, ${engine})
+      ON CONFLICT (rev_id) DO NOTHING`;
+
+    await sql`
+      UPDATE cards
+      SET status = 'published', rev_id = ${revId}, updated_at = now()
+      WHERE card_id = ${card.card_id}`;
+  } catch (error) {
+    // best-effort cleanup of freshly written artifacts so a failed publish
+    // never leaves half a revision behind
+    for (const { key } of wrote) {
+      await deleteObject(key).catch(() => undefined);
+    }
+    return NextResponse.json(
+      { error: error instanceof Error ? error.message : "Publish failed" },
+      { status: 500 }
+    );
   }
-
-  // 3. Revision row (write-once) + card promotion.
-  await sql`
-    INSERT INTO revisions (rev_id, card_id, schema_version, inputs, variants, engine)
-    VALUES (${revId}, ${card_id}, ${SCHEMA_VERSION}, ${JSON.stringify(inputs)}::jsonb,
-            ${JSON.stringify(variants)}::jsonb, ${engine})
-    ON CONFLICT (rev_id) DO NOTHING`;
-
-  await sql`
-    UPDATE cards
-    SET status = 'published', rev_id = ${revId}, updated_at = now()
-    WHERE card_id = ${card_id}`;
 
   return NextResponse.json({
     rev_id: revId,

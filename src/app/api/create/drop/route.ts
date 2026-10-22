@@ -60,7 +60,6 @@ export async function GET(request: Request) {
   }
 
   const { default: sharp } = await import("sharp");
-  const CARD = 750;
   const STAGGER = 24;
   const GAP = 24;
 
@@ -68,7 +67,8 @@ export async function GET(request: Request) {
   for (const pick of picks) {
     const revRows = await sql`
       SELECT variants FROM revisions WHERE rev_id = ${pick.rev_id}`;
-    const variants = (revRows[0]?.variants ?? {}) as Record<string, string>;
+    const rawVariants = revRows[0]?.variants;
+    const variants = (typeof rawVariants === "string" ? JSON.parse(rawVariants) : rawVariants ?? {}) as Record<string, string>;
     const key = variants[edition.id];
     if (!key) continue;
     const obj = await getObject(key);
@@ -83,11 +83,13 @@ export async function GET(request: Request) {
     );
   }
 
-  const sheetW = pngBuffers.length * CARD + (pngBuffers.length - 1) * GAP;
-  const sheetH = CARD + STAGGER * 2 + STAGGER; // include stagger headroom
+  const CARD_W = 750;
+  const CARD_H = 1050;
+  const sheetW = pngBuffers.length * CARD_W + (pngBuffers.length - 1) * GAP;
+  const sheetH = CARD_H + STAGGER * 3; // stagger headroom top + bottom
   const composites = pngBuffers.map((input, i) => ({
     input,
-    left: i * (CARD + GAP),
+    left: i * (CARD_W + GAP),
     top: STAGGER + (i % 2 === 1 ? STAGGER : 0),
   }));
 

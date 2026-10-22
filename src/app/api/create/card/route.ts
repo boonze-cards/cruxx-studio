@@ -78,7 +78,8 @@ async function handle(request: Request) {
   if (revRows.length === 0) {
     return NextResponse.json({ error: "Revision missing" }, { status: 410 });
   }
-  const variants = revRows[0].variants as Record<string, string>;
+  const rawVariants = revRows[0].variants;
+  const variants = (typeof rawVariants === "string" ? JSON.parse(rawVariants) : rawVariants) as Record<string, string>;
   const key = variants[edition.id];
   if (!key) {
     return NextResponse.json(

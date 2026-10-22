@@ -9,7 +9,7 @@ import { SESSION_COOKIE, verifySessionToken } from "@/lib/auth";
  *  - exemptions: auth routes, media reads (public asset URLs used by cards)
  *    and the guarded public card-render API (token+origin enforced downstream)
  */
-const PUBLIC_PREFIXES = ["/api/auth", "/api/media", "/api/create"];
+const PUBLIC_PREFIXES = ["/api/auth", "/api/create", "/api/ping"];
 
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;

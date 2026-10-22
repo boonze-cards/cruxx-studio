@@ -84,7 +84,7 @@ export async function POST(request: Request) {
 
   await sql`
     INSERT INTO cards (card_id, character_id, area, variant, edition)
-    VALUES (c_${characterId}, ${characterId}, ${area}, 'Base', 'Common')
+    VALUES (${"c_" + characterId}, ${characterId}, ${area}, 'Base', 'Common')
     ON CONFLICT (card_id) DO NOTHING`;
 
   return NextResponse.json({ character_id: characterId }, { status: 201 });

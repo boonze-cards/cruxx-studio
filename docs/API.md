@@ -75,6 +75,21 @@ requested edition isn't baked for any of them.
 
 ---
 
+## `GET|POST /api/ping`
+
+Database **keep-awake / health probe** (Bearer-token guarded, same auth rules).
+
+```json
+{ "ok": true, "took_ms": 143, "characters": 5, "cards": 5, "revisions": 2 }
+```
+
+Schedule it from a cron service (e.g. cron-job.org, which supports custom
+headers) with the `Authorization: Bearer cx_…` header, any interval shorter
+than your database platform's idle-sleep window. `401` on bad token —
+metadata in the response doubles as a cheap health dashboard.
+
+---
+
 ## Examples
 
 ```bash

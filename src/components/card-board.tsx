@@ -106,7 +106,7 @@ function CardTile({ card, onChanged }: { card: CardData; onChanged: () => void }
     }
   }
 
-  async function publish() {
+  async function publish(force: boolean) {
     setBusy(true);
     try {
       // hash the artwork the designer is publishing (crypto.subtle)
@@ -128,17 +128,35 @@ function CardTile({ card, onChanged }: { card: CardData; onChanged: () => void }
         tiers[edition.id] = await blobToDataUrl(blob);
       }
 
-      const res = await fetch(`/api/cards/${card.card_id}/publish`, {
+      // staged transport: one artifact per request (infra size limits),
+      // then finalize assembles the revision
+      const publishId = crypto.randomUUID();
+      for (const [tier, dataUrl] of Object.entries(tiers)) {
+        const res = await fetch(`/api/cards/${card.card_id}/publish`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ publish_id: publishId, tier, dataUrl, image_hash: imageHash }),
+        });
+        if (!res.ok) {
+          const { error } = await res.json().catch(() => ({ error: "Upload failed" }));
+          toast.error(`Staging ${tier}: ${error ?? "upload failed"}`);
+          return;
+        }
+      }
+
+      const res = await fetch(`/api/cards/${card.card_id}/publish/finalize`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ tiers, image_hash: imageHash }),
+        body: JSON.stringify({ publish_id: publishId, image_hash: imageHash, force }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         toast.error(data.error ?? "Publish failed");
         return;
       }
-      toast.success(`Published ${data.rev_id}`);
+      toast.success(
+        force ? `Overwritten — ${data.rev_id}` : `Published ${data.rev_id}`
+      );
       onChanged();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Publish failed");
@@ -249,14 +267,47 @@ function CardTile({ card, onChanged }: { card: CardData; onChanged: () => void }
               e.target.value = "";
             }}
           />
-          <Button size="sm" variant="outline" isDisabled={!isDraft || busy}
-            onPress={() => fileRef.current?.click()}>
-            Upload art
-          </Button>
-          <Button size="sm" variant="primary" isDisabled={busy}
-            onPress={() => void publish()}>
-            {draft.rev_id ? "Re-publish" : "Publish"}
-          </Button>
+          {card.status === "published" && (
+            <Button
+              size="sm"
+              variant="danger-soft"
+              isDisabled={busy}
+              onPress={async () => {
+                setBusy(true);
+                try {
+                  const res = await fetch(`/api/cards/${card.card_id}/reopen`, { method: "POST" });
+                  if (!res.ok) {
+                    toast.error("Reopen failed");
+                    return;
+                  }
+                  toast.success("Card reopened for editing");
+                  onChanged();
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              Reopen (edit published)
+            </Button>
+          )}
+          {isDraft && (
+            <Button size="sm" variant="outline" isDisabled={!isDraft || busy}
+              onPress={() => fileRef.current?.click()}>
+              Upload art
+            </Button>
+          )}
+          {isDraft && (
+            <Button size="sm" variant="primary" isDisabled={busy}
+              onPress={() => void publish(false)}>
+              {card.rev_id ? "Publish (new revision)" : "Publish"}
+            </Button>
+          )}
+          {isDraft && card.rev_id && (
+            <Button size="sm" variant="danger" isDisabled={busy}
+              onPress={() => void publish(true)}>
+              Hard overwrite (no history)
+            </Button>
+          )}
         </div>
       </div>
     </div>

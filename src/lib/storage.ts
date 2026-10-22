@@ -35,10 +35,14 @@ export async function putObject(
   bytes: ArrayBuffer | Uint8Array,
   contentType = "application/octet-stream"
 ): Promise<void> {
+  const body = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
   const res = await s3().fetch(url(key), {
     method: "PUT",
-    body: bytes as unknown as BodyInit,
-    headers: { "content-type": contentType },
+    body,
+    headers: {
+      "content-type": contentType,
+      "content-length": String(body.byteLength),
+    },
   });
   if (!res.ok) {
     throw new Error(`object store PUT ${key} failed: ${res.status}`);
@@ -65,5 +69,12 @@ export async function objectExists(key: string): Promise<boolean> {
     return res.ok;
   } catch {
     return false;
+  }
+}
+
+export async function deleteObject(key: string): Promise<void> {
+  const res = await s3().fetch(url(key), { method: "DELETE" });
+  if (!res.ok && res.status !== 404) {
+    throw new Error(`object store DELETE ${key} failed: ${res.status}`);
   }
 }
