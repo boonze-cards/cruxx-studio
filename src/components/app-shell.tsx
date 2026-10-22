@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Button } from "@heroui/react";
-import { useRouter, usePathname } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { ToastProvider } from "@/components/toast";
 
@@ -31,8 +31,6 @@ const ICONS = {
 
 export type ShellSection = "dashboard" | "registry" | "assets" | "console";
 
-/** pages where the Registry item counts as "current" */
-const REGISTRY_ACTIVE = /^\/(registry|character\/)/;
 
 export function AppShell({
   active,
@@ -42,7 +40,6 @@ export function AppShell({
   children: React.ReactNode;
 }) {
   const router = useRouter();
-  const pathname = usePathname();
   const [username, setUsername] = useState<string | null>(null);
 
   useEffect(() => {
@@ -57,7 +54,7 @@ export function AppShell({
         /* signed-out shell still renders */
       }
     })();
-  }, [pathname]);
+  }, []);
 
   async function handleLogout() {
     await fetch("/api/auth/logout", { method: "POST" });
@@ -68,9 +65,7 @@ export function AppShell({
   const on = "bg-accent text-accent-foreground shadow-sm";
   const off = "text-muted-foreground hover:bg-muted/60 hover:text-foreground";
 
-  /* a character folio page highlights Registry automatically */
-  const current =
-    !REGISTRY_ACTIVE.test(pathname) ? active : pathname.startsWith("/character") ? "registry" : active;
+  /* folio pages pass active="registry" so the Registry item stays lit */
 
   const items: Array<{ href: string; label: string; id: ShellSection; icon: string }> = [
     { href: "/", label: "Dashboard", id: "dashboard", icon: ICONS.dashboard },
@@ -100,7 +95,7 @@ export function AppShell({
                 Operate
               </p>
               {items.slice(0, 2).map((it) => (
-                <Link key={it.id} href={it.href} className={`${base} ${current === it.id ? on : off}`}>
+                <Link key={it.id} href={it.href} className={`${base} ${active === it.id ? on : off}`}>
                   <NavIcon d={it.icon} />
                   <span className="min-w-0 flex-1 truncate text-[13px] font-semibold">{it.label}</span>
                 </Link>
@@ -112,7 +107,7 @@ export function AppShell({
                 System
               </p>
               {items.slice(2).map((it) => (
-                <Link key={it.id} href={it.href} className={`${base} ${current === it.id ? on : off}`}>
+                <Link key={it.id} href={it.href} className={`${base} ${active === it.id ? on : off}`}>
                   <NavIcon d={it.icon} />
                   <span className="min-w-0 flex-1 truncate text-[13px] font-semibold">{it.label}</span>
                 </Link>
