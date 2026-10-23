@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 import { sql, ensureDb } from "@/lib/db";
 import { authorizeApiRequest } from "@/lib/publicApi";
 import { EDITIONS } from "@/lib/editions";
-import { parseVariants } from "@/lib/artifacts";
 
 /**
  * GET /api/create/catalog — every published card, for bots to sync.
@@ -32,7 +31,9 @@ export async function GET(request: Request) {
     ORDER BY k.character_id, k.created_at`;
 
   const cards = rows.map((row) => {
-    const baked = parseVariants(row.variants);
+    const baked = (typeof row.variants === "string"
+      ? JSON.parse(row.variants)
+      : row.variants ?? {}) as Record<string, string>;
     return {
       card_id: row.card_id,
       character_id: row.character_id,

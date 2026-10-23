@@ -36,14 +36,10 @@ Serve **one** baked card PNG.
 | Param | Values | Meaning |
 |---|---|---|
 | `character` | `dua-lipa` (character_id) | **required** — that character's latest published card |
-| `variant` | `Neon` | that variant card (default: the character's latest published card) |
 | `edition` | `Common` `Rare` `Epic` `Legendary` | tier of the revision (default `Common`) |
-| `rev` | `r_…` | serve that published revision while it's still stored (bots pin the revision a copy was minted with). Unknown or wiped → the latest one. |
 | `format` | `base64` | return JSON `{image_base64, …}` instead of raw PNG bytes |
 
-**Raw PNG (default)** — `200 image/png`. Header `x-cruxx-rev-id` names the
-revision served. Cached forever (`immutable`) when it is the pinned `rev`,
-otherwise 300 s, because "latest" changes on republish.
+**Raw PNG (default)** — `200 image/png`, immutable cache headers.
 **`?format=base64`** — `200` JSON:
 
 ```json
@@ -66,51 +62,16 @@ published card / edition not baked · `410` artifact missing from store.
 
 ## `GET|POST /api/create/drop`
 
-Serve up to **three** baked cards combined into one transparent image
+Serve up to **three** baked cards combined into one transparent PNG
 (horizontal row, 24px gutters, alternating ±24px vertical stagger).
 
 | Param | Values | Meaning |
 |---|---|---|
 | `characters` | `id1,id2,id3` | default: three most-recently published characters |
-| `variants` | `Base,Neon,Base` | per-slot variant, aligned with `characters` (default: each character's latest card) |
-| `editions` | `Epic,Common,Rare` | per-slot tier, aligned with `characters` (default: `edition`) |
-| `edition` | tier | tier for slots without their own (default `Common`) |
-| `strict` | `1` | fail with `404`/`410` and `{error, slot}` if any slot can't be drawn. Without it, missing cards are silently left out. |
-| `format` | `webp` | WebP instead of PNG: a fraction of the size, well under Vercel's 4.5 MB response cap |
+| `edition` | tier | applies to every card (default `Common`) |
 
-`200 image/png` or `image/webp` (cacheable 300s), with headers
-`x-cruxx-card-count` (cards drawn) and `x-cruxx-rev-ids` (their revisions,
-in order). `404` when no published cards, or none of the requested ones
-could be drawn.
-
----
-
-## `GET /api/create/catalog`
-
-Every **published** card, for bots to sync (not cached). Drafts, including
-cards re-opened for editing, are left out until they're published again.
-
-```json
-{
-  "cards": [
-    {
-      "card_id": "c_gal-gadot_neon",
-      "character_id": "gal-gadot",
-      "name": "Gal Gadot",
-      "area": "Cinema",
-      "variant": "Neon",
-      "editions": ["Common", "Rare"],
-      "rev_id": "r_ab12…",
-      "active": true,
-      "updated_at": "2026-10-23T03:29:13.097Z"
-    }
-  ],
-  "count": 1
-}
-```
-
-`card_id` never changes for a card, so bots key their owned copies on it.
-`editions` lists the tiers baked in the current revision.
+`200 image/png` (cacheable 300s). `404` when no published cards, or the
+requested edition isn't baked for any of them.
 
 ---
 
@@ -142,12 +103,6 @@ curl -H "Authorization: Bearer cx_…" \
 
 curl -H "Authorization: Bearer cx_…" \
   "https://<host>/api/create/drop?characters=max-verstappen,dua-lipa,mbappe"
-
-# what the Crux bot sends: one variant + tier per slot, strict, WebP
-curl -H "Authorization: Bearer cx_…" \
-  "https://<host>/api/create/drop?characters=gal-gadot,gal-gadot,dua-lipa&variants=Base,Neon,Base&editions=Epic,Rare,Legendary&strict=1&format=webp"
-
-curl -H "Authorization: Bearer cx_…" "https://<host>/api/create/catalog"
 ```
 
 ## Admin-only surfaces (cookie session)
