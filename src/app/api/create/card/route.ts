@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
-import { sql, ensureDb } from "@/lib/db";
+import { ensureDb } from "@/lib/db";
 import { authorizeApiRequest } from "@/lib/publicApi";
 import { getObject } from "@/lib/storage";
 import { resolveEdition } from "@/lib/editions";
+import { findServedCard } from "@/lib/artifacts";
 
 /**
  * GET/POST /api/create/card — serve ONE baked card artifact.
@@ -10,36 +11,26 @@ import { resolveEdition } from "@/lib/editions";
  *   ?character=dua-lipa            → character's latest published card
  *   &variant=Neon                  → specific variant card (default: latest)
  *   &edition=Rare                  → tier of that revision (default Common)
+ *   &rev=r_…                       → that published revision, if still stored
+ *                                    (falls back to the latest otherwise)
  *   &format=base64                 → JSON {image_base64,…} instead of raw PNG
  *
  * Auth: Bearer cx_… + portal origin allow-list. Artifacts are immutable, so
- * response caching is generous — edge caches make this a CDN-class route.
+ * a response for a pinned ?rev= is cached forever. Without one the URL means
+ * "latest", which changes on republish, so it's cached briefly.
  */
 
-async function latestPublishedCard(characterId: string, variant: string | null) {
-  const rows = variant
-    ? await sql`
-        SELECT card_id, character_id, area, variant, edition, rev_id
-        FROM cards
-        WHERE character_id = ${characterId} AND variant = ${variant}
-          AND status = 'published' AND rev_id IS NOT NULL
-        ORDER BY updated_at DESC
-        LIMIT 1`
-    : await sql`
-        SELECT card_id, character_id, area, variant, edition, rev_id
-        FROM cards
-        WHERE character_id = ${characterId} AND status = 'published' AND rev_id IS NOT NULL
-        ORDER BY updated_at DESC
-        LIMIT 1`;
-  return rows[0] ?? null;
+function cacheControl(pinned: boolean): string {
+  return pinned ? "public, max-age=31536000, immutable" : "public, max-age=300";
 }
 
-function immutablePng(bytes: ArrayBuffer): Response {
+function pngResponse(bytes: ArrayBuffer, revId: string, pinned: boolean): Response {
   return new Response(bytes, {
     status: 200,
     headers: {
       "content-type": "image/png",
-      "cache-control": "public, max-age=31536000, immutable",
+      "cache-control": cacheControl(pinned),
+      "x-cruxx-rev-id": revId,
     },
   });
 }
@@ -65,6 +56,7 @@ async function handle(request: Request) {
   const character = url.searchParams.get("character")?.trim() ?? "";
   const variantParam = url.searchParams.get("variant")?.trim() ?? "";
   const edition = resolveEdition(url.searchParams.get("edition"));
+  const rev = url.searchParams.get("rev")?.trim() || null;
   const wantBase64 = url.searchParams.get("format") === "base64";
 
   if (!character) {
@@ -75,7 +67,7 @@ async function handle(request: Request) {
   }
 
   await ensureDb();
-  const card = await latestPublishedCard(character, variantParam || null);
+  const card = await findServedCard(character, variantParam || null, rev);
   if (!card) {
     return NextResponse.json(
       { error: `No published card for character: ${character}` },
@@ -83,13 +75,8 @@ async function handle(request: Request) {
     );
   }
 
-  const revRows = await sql`
-    SELECT variants FROM revisions WHERE rev_id = ${card.rev_id}`;
-  if (revRows.length === 0) {
-    return NextResponse.json({ error: "Revision missing" }, { status: 410 });
-  }
-  const rawVariants = revRows[0].variants;
-  const variants = (typeof rawVariants === "string" ? JSON.parse(rawVariants) : rawVariants) as Record<string, string>;
+  const pinned = rev !== null && rev === card.rev_id;
+  const variants = card.variants;
   const key = variants[edition.id];
   if (!key) {
     return NextResponse.json(
@@ -118,8 +105,8 @@ async function handle(request: Request) {
         mime: "image/png",
         image_base64: Buffer.from(obj.bytes).toString("base64"),
       },
-      { headers: { "cache-control": "public, max-age=31536000, immutable" } }
+      { headers: { "cache-control": cacheControl(pinned), "x-cruxx-rev-id": card.rev_id } }
     );
   }
-  return immutablePng(obj.bytes);
+  return pngResponse(obj.bytes, card.rev_id, pinned);
 }

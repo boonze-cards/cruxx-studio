@@ -40,3 +40,6 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 data/
+
+# local API scratch scripts (may hold tokens)
+.test*.mjs

@@ -10,8 +10,14 @@ import { SESSION_TTL_MS } from "@/config/auth";
 
 export const SESSION_COOKIE = "studio_session";
 
-const AUTH_SECRET =
-  process.env.AUTH_SECRET ?? "studio-dev-secret-4c22f7a1b09d4e6f8a3d";
+/** HMAC key from the environment; no fallback, so a missing secret can't
+ * silently sign sessions with a key anyone can read in the repo. */
+const AUTH_SECRET = process.env.AUTH_SECRET ?? "";
+
+/** Sessions need a real secret: 32+ characters. */
+export function authConfigured(): boolean {
+  return AUTH_SECRET.length >= 32;
+}
 
 const encoder = new TextEncoder();
 
@@ -30,6 +36,7 @@ function fromBase64Url(value: string): Uint8Array {
 }
 
 async function hmac(payload: string): Promise<string> {
+  if (!authConfigured()) throw new Error("AUTH_SECRET is not set (32+ characters)");
   const key = await crypto.subtle.importKey(
     "raw",
     encoder.encode(AUTH_SECRET),

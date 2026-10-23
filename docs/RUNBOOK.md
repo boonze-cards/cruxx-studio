@@ -34,7 +34,20 @@ npm install
 npm run dev                  # http://localhost:3127
 ```
 
-Login is the local admin form only (`src/config/auth.ts`).
+Login is the local admin form only. Credentials come from the environment
+(`src/config/auth.ts`), set in `.env.local` and in Vercel → Settings →
+Environment Variables:
+
+| Var | |
+|---|---|
+| `ADMIN_USERNAME` | optional, default `admin` |
+| `ADMIN_PASSWORD` | required; without it login answers `503` |
+| `AUTH_SECRET` | required, 32+ random characters (`openssl rand -base64 48`); signs session cookies. Changing it signs everyone out. |
+| `DATABASE_URL` | Layerbase Postgres |
+| `STORAGE_ENDPOINT`, `STORAGE_BUCKET`, `STORAGE_ACCESS_KEY`, `STORAGE_SECRET_KEY` | RustFS / S3 |
+
+The public `/api/create/*` and `/api/ping` routes only need a `cx_` token,
+so bots keep working even when login isn't configured.
 
 - **Cards panel** — roster, one image upload per card, area/variant/edition,
   live bar preview, **Publish** (bakes all 4 tiers client-side).
@@ -46,4 +59,4 @@ hash, tier content hashes, browser engine).
 
 ## Public API
 
-See `docs/API.md` (`/api/create/card`, `/api/create/drop`, Bearer + origin).
+See `docs/API.md` (`/api/create/card`, `/api/create/drop`, `/api/create/catalog`, Bearer + origin).
