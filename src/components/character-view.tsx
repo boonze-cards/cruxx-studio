@@ -12,6 +12,7 @@ import { AREA_OPTIONS } from "@/lib/areas";
 import { EDITIONS } from "@/lib/editions";
 import { CARD_WIDTH, CARD_HEIGHT, barOverlaySvg } from "@/lib/cardSvg";
 import { bakeEdition, sha256Hex } from "@/lib/bake";
+import { shrinkPhoto } from "@/lib/shrinkPhoto";
 
 /**
  * Character folio — two-pane workspace.
@@ -165,7 +166,7 @@ function Folio() {
     setBusy(true);
     try {
       const form = new FormData();
-      form.append("image", file);
+      form.append("image", await shrinkPhoto(file));
       const res = await fetch(`/api/cards/${card.card_id}/upload`, { method: "POST", body: form });
       if (!res.ok) {
         const { error } = await res.json().catch(() => ({ error: "Upload failed" }));
@@ -174,6 +175,8 @@ function Folio() {
       }
       toast.success("Artwork uploaded");
       await load();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Upload failed");
     } finally {
       setBusy(false);
     }

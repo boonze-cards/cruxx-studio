@@ -1,6 +1,6 @@
 import "server-only";
 
-import { SESSION_TTL_MS } from "@/config/auth";
+import { SESSION_TTL_MS, authSecret } from "@/config/auth";
 
 /**
  * Stateless HMAC-signed session tokens, built on Web Crypto so the module
@@ -9,9 +9,6 @@ import { SESSION_TTL_MS } from "@/config/auth";
  */
 
 export const SESSION_COOKIE = "studio_session";
-
-const AUTH_SECRET =
-  process.env.AUTH_SECRET ?? "studio-dev-secret-4c22f7a1b09d4e6f8a3d";
 
 const encoder = new TextEncoder();
 
@@ -30,9 +27,11 @@ function fromBase64Url(value: string): Uint8Array {
 }
 
 async function hmac(payload: string): Promise<string> {
+  const secret = authSecret();
+  if (!secret) throw new Error("AUTH_SECRET is missing or shorter than 32 characters");
   const key = await crypto.subtle.importKey(
     "raw",
-    encoder.encode(AUTH_SECRET),
+    encoder.encode(secret),
     { name: "HMAC", hash: "SHA-256" },
     false,
     ["sign"]

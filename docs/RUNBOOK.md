@@ -34,7 +34,17 @@ npm install
 npm run dev                  # http://localhost:3127
 ```
 
-Login is the local admin form only (`src/config/auth.ts`).
+Live at https://cruxx-studio.vercel.app. Login is the admin form only. A live
+Studio needs these, and refuses every sign-in until they are set:
+
+```
+STUDIO_PASSWORD=<12+ characters>
+AUTH_SECRET=<32+ random characters, e.g. openssl rand -hex 32>
+STUDIO_USERNAME=<optional, "admin" when unset>
+```
+
+Changing `AUTH_SECRET` signs everyone out. Locally, the defaults in
+`src/config/auth.ts` apply.
 
 - **Cards panel** — roster, one image upload per card, area/variant/edition,
   live bar preview, **Publish** (bakes all 4 tiers client-side).

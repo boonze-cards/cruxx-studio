@@ -13,6 +13,7 @@ import { AREA_OPTIONS } from "@/lib/areas";
 import { EDITIONS } from "@/lib/editions";
 import { CARD_WIDTH, CARD_HEIGHT, barOverlaySvg } from "@/lib/cardSvg";
 import { bakeEdition, sha256Hex } from "@/lib/bake";
+import { shrinkPhoto } from "@/lib/shrinkPhoto";
 
 /**
  * Cruxx Studio — rich editing workspace for ONE card.
@@ -167,7 +168,12 @@ function Studio() {
     }
     const blob = await (await fetch(dataUrl)).blob();
     const form = new FormData();
-    form.append("image", new File([blob], `${cardId}.edited.png`, { type: "image/png" }));
+    try {
+      form.append("image", await shrinkPhoto(new File([blob], `${cardId}.edited.png`, { type: "image/png" })));
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Save failed");
+      return null;
+    }
     const res = await fetch(`/api/cards/${cardId}/edited-art`, { method: "POST", body: form });
     if (!res.ok) {
       const { error } = await res.json().catch(() => ({ error: "Save failed" }));

@@ -38,11 +38,13 @@ export async function POST(
     return NextResponse.json({ error: "Missing image file" }, { status: 400 });
   }
 
+  // Large edits arrive as WebP or JPEG; the key keeps its historical name.
+  const mime = ["image/webp", "image/jpeg"].includes(file.type) ? file.type : "image/png";
   const bytes = new Uint8Array(await file.arrayBuffer());
   const editHash = sha256HexBytes(bytes);
   const key = `art/${card_id}.edited.png`;
 
-  await putObject(key, bytes, "image/png");
+  await putObject(key, bytes, mime);
   await sql`
     UPDATE cards SET edited_image = ${key}, edit_hash = ${editHash}, updated_at = now()
     WHERE card_id = ${card_id}`;

@@ -10,6 +10,7 @@ import { AREA_OPTIONS } from "@/lib/areas";
 import { EDITIONS } from "@/lib/editions";
 import { CARD_WIDTH, CARD_HEIGHT, barOverlaySvg } from "@/lib/cardSvg";
 import { bakeEdition, sha256Hex } from "@/lib/bake";
+import { shrinkPhoto } from "@/lib/shrinkPhoto";
 
 /**
  * One card panel, shared by the Board roster and the Character view.
@@ -143,7 +144,7 @@ export function CardTile({
     setBusy(true);
     try {
       const form = new FormData();
-      form.append("image", file);
+      form.append("image", await shrinkPhoto(file));
       const res = await fetch(`/api/cards/${draft.card_id}/upload`, {
         method: "POST",
         body: form,
@@ -156,6 +157,8 @@ export function CardTile({
       toast.success("Artwork uploaded");
       setRevisions(null);
       onChanged(draft.card_id);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Upload failed");
     } finally {
       setBusy(false);
     }
