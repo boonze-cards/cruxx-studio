@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { logActivity, sql, ensureDb } from "@/lib/db";
 import { deleteObject } from "@/lib/storage";
+import { rendererStatus } from "@/lib/renderer";
 import { SESSION_COOKIE, verifySessionToken } from "@/lib/auth";
 import { AREA_OPTIONS } from "@/lib/areas";
 
@@ -48,6 +49,7 @@ export async function GET(
   const cards = await sql`
     SELECT card_id, character_id, area, variant, edition,
            image, image_hash, edited_image, edit_hash,
+           renderer_rev, renderer_error,
            status, rev_id, created_at, updated_at
     FROM cards WHERE character_id = ${character_id}
     ORDER BY created_at`;
@@ -98,6 +100,7 @@ export async function GET(
       image_hash: k.image_hash,
       edited_image: k.edited_image,
       edit_hash: k.edit_hash,
+      renderer: rendererStatus(k),
       status: k.status,
       rev_id: k.rev_id,
       created_at: k.created_at.toISOString(),

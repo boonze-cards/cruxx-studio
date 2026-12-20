@@ -6,11 +6,14 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { Button, Input } from "@heroui/react";
 import { useToast, ToastProvider } from "@/components/toast";
+import { RendererStatus } from "@/components/renderer-status";
+import type { RendererStatus as RendererState } from "@/lib/renderer";
 import { SimpleSelect } from "@/components/simple-select";
 import { AREA_OPTIONS } from "@/lib/areas";
 import { EDITIONS } from "@/lib/editions";
 import { CARD_WIDTH, CARD_HEIGHT, barOverlaySvg } from "@/lib/cardSvg";
 import { bakeEdition, sha256Hex } from "@/lib/bake";
+import { shrinkPhoto } from "@/lib/shrinkPhoto";
 
 /**
  * Cruxx Studio — rich editing workspace for ONE card.
@@ -37,6 +40,7 @@ interface CardData {
   image_hash: string | null;
   edited_image: string | null;
   edit_hash: string | null;
+  renderer?: RendererState;
 }
 
 interface RosterPayload {
@@ -164,7 +168,12 @@ function Studio() {
     }
     const blob = await (await fetch(dataUrl)).blob();
     const form = new FormData();
-    form.append("image", new File([blob], `${cardId}.edited.png`, { type: "image/png" }));
+    try {
+      form.append("image", await shrinkPhoto(new File([blob], `${cardId}.edited.png`, { type: "image/png" })));
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Save failed");
+      return null;
+    }
     const res = await fetch(`/api/cards/${cardId}/edited-art`, { method: "POST", body: form });
     if (!res.ok) {
       const { error } = await res.json().catch(() => ({ error: "Save failed" }));
@@ -267,6 +276,7 @@ function Studio() {
       toast.success(
         force ? `Overwritten — ${data.rev_id}` : `Published ${data.rev_id} (all 4 types)`
       );
+      if (data.renderer?.state === "failed") toast.error(`Published, but not sent to the bot: ${data.renderer.error}`);
       await refresh();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Publish failed");
@@ -442,6 +452,8 @@ function Studio() {
                 />
               </Field>
             </div>
+            <RendererStatus cardId={card.card_id} revId={card.rev_id} renderer={card.renderer}
+              disabled={busy} onChanged={refresh} />
             {!isDraft && (
               <p className="text-[10px] text-muted-foreground/60">
                 Published card — reopen to edit fields. Photo edits are always

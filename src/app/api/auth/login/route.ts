@@ -1,24 +1,40 @@
+import { createHash, timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
-import { ADMIN_PASSWORD, ADMIN_USERNAME } from "@/config/auth";
+import { ADMIN_USERNAME, adminPassword, authSecret } from "@/config/auth";
 import { SESSION_COOKIE, createSessionToken } from "@/lib/auth";
 import { SESSION_TTL_MS } from "@/config/auth";
 
+const FAILED_LOGIN_DELAY_MS = 1_000;
+
+/** Compares digests, so neither length nor content changes the timing. */
+function matches(given: unknown, expected: string): boolean {
+  const digest = (value: string) => createHash("sha256").update(value).digest();
+  return typeof given === "string" && timingSafeEqual(digest(given), digest(expected));
+}
+
 export async function POST(request: Request) {
-  let body: { username?: string; password?: string };
+  const expectedPassword = adminPassword();
+  if (!expectedPassword || !authSecret()) {
+    console.error("[auth] STUDIO_PASSWORD (12+ characters) and AUTH_SECRET (32+ characters) must be set");
+    return NextResponse.json(
+      { error: "Sign-in is off until this Studio's password is set up" },
+      { status: 503 }
+    );
+  }
+
+  let body: { username?: unknown; password?: unknown } | null;
   try {
     body = await request.json();
   } catch {
     return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
   }
 
-  const username = body.username ?? "";
-  const password = body.password ?? "";
-
-  // Constant-time-ish compare: always verify both against the same path.
-  const userOk = username === ADMIN_USERNAME;
-  const passOk = password === ADMIN_PASSWORD;
+  // Always check both, so the answer does not reveal which one was wrong.
+  const userOk = matches(body?.username, ADMIN_USERNAME);
+  const passOk = matches(body?.password, expectedPassword);
 
   if (!userOk || !passOk) {
+    await new Promise((resolve) => setTimeout(resolve, FAILED_LOGIN_DELAY_MS));
     return NextResponse.json(
       { error: "Invalid username or password" },
       { status: 401 }

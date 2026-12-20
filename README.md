@@ -10,13 +10,11 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:3000 and sign in:
+Open http://localhost:3000 and sign in
+with the admin login from `src/config/auth.ts`. A live Studio takes its password
+from the environment instead, see `docs/RUNBOOK.md`.
 
-- **Username:** `admin`
-- **Password:** `admin`
-
-Credentials are hardcoded server-side in `src/config/auth.ts` — edit that file
-to rotate them. Sessions are HMAC-signed, httpOnly cookies; every page and API
+Sessions are HMAC-signed, httpOnly cookies; every page and API
 route is gated by `src/proxy.ts`.
 
 ## Database
@@ -49,7 +47,7 @@ EOF
 
 | Area | Where |
 | --- | --- |
-| Hardcoded credentials | `src/config/auth.ts` |
+| Admin login settings | `src/config/auth.ts` |
 | Session tokens / cookie | `src/lib/auth.ts`, `src/proxy.ts` |
 | DB client + schema + seed | `src/lib/db.ts`, `src/lib/seedData.ts` |
 | SVG token factory | `src/lib/svgFactory.ts` |
