@@ -6,6 +6,8 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { Button, Input } from "@heroui/react";
 import { useToast, ToastProvider } from "@/components/toast";
+import { RendererStatus } from "@/components/renderer-status";
+import type { RendererStatus as RendererState } from "@/lib/renderer";
 import { SimpleSelect } from "@/components/simple-select";
 import { AREA_OPTIONS } from "@/lib/areas";
 import { EDITIONS } from "@/lib/editions";
@@ -37,6 +39,7 @@ interface CardData {
   image_hash: string | null;
   edited_image: string | null;
   edit_hash: string | null;
+  renderer?: RendererState;
 }
 
 interface RosterPayload {
@@ -267,6 +270,7 @@ function Studio() {
       toast.success(
         force ? `Overwritten — ${data.rev_id}` : `Published ${data.rev_id} (all 4 types)`
       );
+      if (data.renderer?.state === "failed") toast.error(`Published, but not sent to the bot: ${data.renderer.error}`);
       await refresh();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Publish failed");
@@ -442,6 +446,8 @@ function Studio() {
                 />
               </Field>
             </div>
+            <RendererStatus cardId={card.card_id} revId={card.rev_id} renderer={card.renderer}
+              disabled={busy} onChanged={refresh} />
             {!isDraft && (
               <p className="text-[10px] text-muted-foreground/60">
                 Published card — reopen to edit fields. Photo edits are always

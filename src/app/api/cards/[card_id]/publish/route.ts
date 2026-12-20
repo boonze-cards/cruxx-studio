@@ -5,6 +5,9 @@ import { sha256HexBytes, sha256Text, canonicalize } from "@/lib/hash";
 import { EDITIONS } from "@/lib/editions";
 import { BAR_SPEC_VERSION } from "@/lib/cardSvg";
 import { SESSION_COOKIE, verifySessionToken } from "@/lib/auth";
+import { sendToRenderer } from "@/lib/renderer";
+
+export const maxDuration = 60;
 
 /**
  * POST /api/admin/cards/<id>/publish — persist a client-baked publish.
@@ -217,7 +220,7 @@ export async function finalizeRevision(opts: {
 
     await sql`
       UPDATE cards
-      SET status = 'published', rev_id = ${revId}, updated_at = now()
+      SET status = 'published', rev_id = ${revId}, renderer_error = NULL, updated_at = now()
       WHERE card_id = ${card.card_id}`;
 
     await logActivity(force ? "publish.overwrite" : "publish.published", card.card_id, {
@@ -245,5 +248,6 @@ export async function finalizeRevision(opts: {
     noop: false,
     engine,
     schema_version: SCHEMA_VERSION,
+    renderer: await sendToRenderer(card.card_id),
   });
 }

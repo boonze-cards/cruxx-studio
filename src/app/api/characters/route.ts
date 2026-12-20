@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { logActivity, sql, ensureDb } from "@/lib/db";
+import { rendererStatus } from "@/lib/renderer";
 import { SESSION_COOKIE, verifySessionToken } from "@/lib/auth";
 
 /** Roster — characters with their minimal v1 cards. */
@@ -22,6 +23,7 @@ export async function GET(request: Request) {
   const cards = await sql`
     SELECT card_id, character_id, area, variant, edition,
            image, status, rev_id, image_hash, edited_image, edit_hash,
+           renderer_rev, renderer_error,
            created_at, updated_at
     FROM cards ORDER BY character_id, created_at`;
 
@@ -44,6 +46,7 @@ export async function GET(request: Request) {
         image_hash: k.image_hash,
         edited_image: k.edited_image,
         edit_hash: k.edit_hash,
+        renderer: rendererStatus(k),
         created_at: k.created_at.toISOString(),
         updated_at: k.updated_at.toISOString(),
       })),

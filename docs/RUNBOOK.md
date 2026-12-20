@@ -44,6 +44,24 @@ Published cards are immutable: same inputs re-publish → no-op; changed inputs
 → new `rev_id` (sha256 of schema version, bar spec, card fields, image key +
 hash, tier content hashes, browser engine).
 
+## Sending cards to the bot
+
+Publishing also sends the card to Cruxx Core, the renderer the Discord bot draws
+from: the clean photo (not a baked tier), name, area and variant. Set both, or
+neither to switch it off:
+
+```
+CRUXX_CORE_URL=https://<core host>     # plain http only for localhost
+CRUXX_CORE_ADMIN_KEY=<CORE_ADMIN_KEY of that Core>
+```
+
+The Studio must be able to reach Core's `/internal/v1/*`. `deploy/Caddyfile` in
+cruxx-core-cpp answers 403 there; `deploy/nginx.conf` lets it through.
+
+If sending fails the publish still stands, and the card shows the reason with a
+**Retry** button. Deleting a card or renaming its variant here does not remove
+the old one from Core, which has no endpoint for that yet.
+
 ## Public API
 
 See `docs/API.md` (`/api/create/card`, `/api/create/drop`, Bearer + origin).

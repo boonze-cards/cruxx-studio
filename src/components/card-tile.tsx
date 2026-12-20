@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Button, Input } from "@heroui/react";
 import { useToast } from "@/components/toast";
+import { RendererStatus } from "@/components/renderer-status";
+import type { RendererStatus as RendererState } from "@/lib/renderer";
 import { SimpleSelect } from "@/components/simple-select";
 import { AREA_OPTIONS } from "@/lib/areas";
 import { EDITIONS } from "@/lib/editions";
@@ -26,6 +28,7 @@ export interface CardData {
   image_hash: string | null;
   edited_image: string | null;
   edit_hash: string | null;
+  renderer?: RendererState;
   created_at?: string;
   updated_at?: string;
   revisions?: RevisionRow[];
@@ -214,6 +217,7 @@ export function CardTile({
       toast.success(
         force ? `Overwritten — ${data.rev_id}` : `Published ${data.rev_id} (all 4 types)`
       );
+      if (data.renderer?.state === "failed") toast.error(`Published, but not sent to the bot: ${data.renderer.error}`);
       setRevisions(null);
       onChanged(draft.card_id);
     } catch (error) {
@@ -340,6 +344,9 @@ export function CardTile({
               </span>
             )}
           </div>
+
+          <RendererStatus cardId={draft.card_id} revId={draft.rev_id} renderer={draft.renderer}
+            disabled={busy} onChanged={() => onChanged(draft.card_id)} />
 
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
             <Field label="Area">

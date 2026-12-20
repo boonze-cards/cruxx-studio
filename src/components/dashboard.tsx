@@ -54,11 +54,15 @@ const ACTION_LABEL: Record<string, string> = {
   "card.deleted": "Card deleted",
   "publish.published": "Published",
   "publish.overwrite": "Hard overwrite",
+  "renderer.sent": "Sent to bot",
+  "renderer.failed": "Not sent to bot",
 };
 
 const ACTION_TONE: Record<string, string> = {
   "publish.published": "bg-emerald-500/15 text-emerald-400",
   "publish.overwrite": "bg-orange-500/15 text-orange-400",
+  "renderer.sent": "bg-emerald-500/15 text-emerald-400",
+  "renderer.failed": "bg-red-500/15 text-red-400",
   "character.created": "bg-sky-500/15 text-sky-400",
   "character.deleted": "bg-red-500/15 text-red-400",
   "card.deleted": "bg-red-500/15 text-red-400",
@@ -107,6 +111,10 @@ function eventText(e: ActivityEvent): { line: string; link?: { href: string; lab
       return { line: `${e.target} published as ${d.rev_id ?? "?"} · tiers ${(d.tiers as string[] | undefined)?.join(", ") ?? ""}${d.edited ? " (edited bake)" : ""}`, link: { href: `/studio/${e.target}`, label: "studio" } };
     case "publish.overwrite":
       return { line: `${e.target} hard-overwritten as ${d.rev_id ?? "?"} — prior history wiped`, link: { href: `/studio/${e.target}`, label: "studio" } };
+    case "renderer.sent":
+      return { line: `${e.target} sent to the bot's renderer`, link: { href: `/studio/${e.target}`, label: "studio" } };
+    case "renderer.failed":
+      return { line: `${e.target} not sent — ${d.error ?? "unknown error"}`, link: { href: `/studio/${e.target}`, label: "studio" } };
     default:
       return { line: `${e.action} ${e.target ?? ""}` };
   }

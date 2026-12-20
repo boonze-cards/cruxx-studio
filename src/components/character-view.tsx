@@ -5,6 +5,8 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { Button, Input } from "@heroui/react";
 import { useToast, ToastProvider } from "@/components/toast";
+import { RendererStatus } from "@/components/renderer-status";
+import type { RendererStatus as RendererState } from "@/lib/renderer";
 import { SimpleSelect } from "@/components/simple-select";
 import { AREA_OPTIONS } from "@/lib/areas";
 import { EDITIONS } from "@/lib/editions";
@@ -41,6 +43,7 @@ interface CardMeta {
   image_hash: string | null;
   edited_image: string | null;
   edit_hash: string | null;
+  renderer?: RendererState;
   status: "draft" | "published";
   rev_id: string | null;
   created_at: string;
@@ -182,7 +185,7 @@ function Folio() {
     try {
       const working = card.edited_image
         ? `/api/cards/${card.card_id}/image?edited=1&v=${card.edit_hash ?? ""}`
-        : `/api/cards/${card.card_id}/image`;
+        : `/api/cards/${card.card_id}/image?v=${card.image_hash ?? ""}`;
       const artRes = await fetch(`${working}&t=${Date.now()}`);
       if (!artRes.ok) {
         toast.error("Artwork missing from store");
@@ -229,6 +232,7 @@ function Folio() {
         return;
       }
       toast.success(force ? `Overwritten — ${payload.rev_id}` : `Published ${payload.rev_id} (all 4 types)`);
+      if (payload.renderer?.state === "failed") toast.error(`Published, but not sent to the bot: ${payload.renderer.error}`);
       await load();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Publish failed");
@@ -401,6 +405,11 @@ function Folio() {
               + variant (via Registry)
             </Link>
           </div>
+
+          {card && (
+            <RendererStatus cardId={card.card_id} revId={card.rev_id} renderer={card.renderer}
+              disabled={busy} onChanged={load} />
+          )}
 
           {/* operations bar */}
           {card && (

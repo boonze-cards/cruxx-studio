@@ -3,6 +3,9 @@ import { sql, ensureDb } from "@/lib/db";
 import { EDITIONS } from "@/lib/editions";
 import { SESSION_COOKIE, verifySessionToken } from "@/lib/auth";
 
+// Includes sending the card to the renderer.
+export const maxDuration = 60;
+
 async function requireAdmin(request: Request): Promise<boolean> {
   const cookie = request.headers.get("cookie") ?? "";
   const match = cookie.match(new RegExp(`${SESSION_COOKIE}=([^;]+)`));
